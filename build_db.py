@@ -10,7 +10,7 @@ Steps:
   4. assemble  documents, pages, chunks, vectors, keyword index -> output/content.db
 
 Settings come from config.json (the web UI edits it); options below override them for one run.
-The API key comes from OPENROUTER_API_KEY or embedding/.env.
+The API key comes from OPENROUTER_API_KEY or .env.
 """
 
 from __future__ import annotations
@@ -135,7 +135,7 @@ def main() -> int:
             print("  no API calls (--no-embed): using cached vectors only")
         else:
             print("  no API key: using cached vectors only. Set the key in the web UI (Settings)"
-                  " or put OPENROUTER_API_KEY=... in embedding/.env")
+                  " or put OPENROUTER_API_KEY=... in .env")
         for row, (book, _) in zip(rows, extracted):
             row.vectors = cached_vectors(book, row.chunks, embed_settings)
             print(f"  {book.id}: {len(row.vectors)}/{len(row.chunks)} chunks have cached vectors")

@@ -344,7 +344,7 @@ function openSettings() {
   showAnswerPrice();
   $("#key-source").textContent = $("#key-chip").classList.contains("ok")
     ? `A key is saved (${$("#key-chip").textContent.replace(/^API key ✓ /, "")}). Type a new one to replace it.`
-    : "No key yet. Create one at openrouter.ai/keys and paste it here; it is stored in embedding/.env (git-ignored).";
+    : "No key yet. Create one at openrouter.ai/keys and paste it here; it is stored in .env (git-ignored).";
   $("#settings-error").textContent = "";
   $("#settings-dialog").showModal();
 }
@@ -402,7 +402,7 @@ function showAnswerPrice() {
 }
 
 async function clearKey() {
-  const ok = await confirmDialog("Remove the saved API key?", "The key is deleted from embedding/.env. A key set as an environment variable is not affected.", "Remove");
+  const ok = await confirmDialog("Remove the saved API key?", "The key is deleted from .env. A key set as an environment variable is not affected.", "Remove");
   if (!ok) return;
   await api("POST", "/api/key", { key: null });
   await refresh();

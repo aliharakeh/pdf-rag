@@ -9,11 +9,11 @@
 .DS_Store
 Thumbs.db
 
-# Python (embedding/)
+# Python
 .venv/
 __pycache__/
 *.pyc
-embedding/input/*
-embedding/output/*
-!embedding/input/.gitkeep
-!embedding/output/.gitkeep
+input/*
+output/*
+!input/.gitkeep
+!output/.gitkeep

@@ -1,4 +1,4 @@
-"""The embeddings API key: OPENROUTER_API_KEY from the environment, else embedding/.env (git-ignored)."""
+"""The embeddings API key: OPENROUTER_API_KEY from the environment, else .env (git-ignored)."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def key_source() -> str | None:
 
 
 def save_api_key(key: str | None) -> None:
-    """Write (or with None/empty, remove) the key in embedding/.env, keeping other lines."""
+    """Write (or with None/empty, remove) the key in .env, keeping other lines."""
     values = _read_env_file()
     if key:
         values[KEY_NAME] = key.strip()

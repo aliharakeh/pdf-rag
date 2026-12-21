@@ -1,4 +1,4 @@
-"""Pipeline settings, stored in embedding/config.json (edited by hand or from the web UI)."""
+"""Pipeline settings, stored in config.json (edited by hand or from the web UI)."""
 
 from __future__ import annotations
 

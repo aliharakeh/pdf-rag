@@ -1,6 +1,6 @@
 """Local web UI for the embedding pipeline: add/remove PDF books, run the pipeline, inspect results.
 
-    python embedding/web/server.py [--port 8765] [--no-browser]
+    python web/server.py [--port 8765] [--no-browser]
 
 Standard library only. Listens on 127.0.0.1 only. Requests that change anything must carry the
 X-PDF-RAG header, which a page from another site cannot send to this server without CORS.
@@ -23,8 +23,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-EMBEDDING_DIR = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(EMBEDDING_DIR))
+ROOT_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT_DIR))
 
 from pipeline import answer, apikey, models, search  # noqa: E402
 from pipeline.books import Book, find_books, orphan_folders, sha256_of  # noqa: E402
@@ -37,9 +37,9 @@ CHARS_PER_TOKEN = 3.0  # rough, for Arabic-heavy text: used only for cost estima
 from pipeline.extract import read_pages  # noqa: E402
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-INPUT_DIR = EMBEDDING_DIR / "input"
-OUTPUT_DIR = EMBEDDING_DIR / "output"
-BUILD_SCRIPT = EMBEDDING_DIR / "build_db.py"
+INPUT_DIR = ROOT_DIR / "input"
+OUTPUT_DIR = ROOT_DIR / "output"
+BUILD_SCRIPT = ROOT_DIR / "build_db.py"
 INVALID_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 MAX_UPLOAD = 2 * 1024 ** 3  # 2 GB
 
@@ -68,7 +68,7 @@ class Job:
             env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
             self.proc = subprocess.Popen(
                 [sys.executable, "-u", str(BUILD_SCRIPT), "--input", str(INPUT_DIR), "--output", str(OUTPUT_DIR), *args],
-                cwd=EMBEDDING_DIR, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                cwd=ROOT_DIR, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", errors="replace", env=env,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
@@ -443,8 +443,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Web UI for the pdf-rag embedding pipeline")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
-    parser.add_argument("--input", type=Path, default=INPUT_DIR, help="folder of PDF books (default: embedding/input)")
-    parser.add_argument("--output", type=Path, default=OUTPUT_DIR, help="output folder (default: embedding/output)")
+    parser.add_argument("--input", type=Path, default=INPUT_DIR, help="folder of PDF books (default: input/)")
+    parser.add_argument("--output", type=Path, default=OUTPUT_DIR, help="output folder (default: output/)")
     args = parser.parse_args()
     INPUT_DIR, OUTPUT_DIR = args.input.resolve(), args.output.resolve()
     if hasattr(sys.stdout, "reconfigure"):

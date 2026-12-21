@@ -1,7 +1,7 @@
 """Ask a question about the books in output/content.db (RAG: retrieve → augment → generate).
 
-    python embedding/ask.py "ما هي شروط الصلاة؟"
-    python embedding/ask.py "..." --book "كتاب الفقه" --k 12 --reasoning low
+    python ask.py "ما هي شروط الصلاة؟"
+    python ask.py "..." --book "كتاب الفقه" --k 12 --reasoning low
 
 The top chunks of content.db become numbered sources; the answer model (config answer.model,
 default DeepSeek V4.1 Flash on OpenRouter) answers from them only and cites them as [n].

@@ -2,24 +2,204 @@
 
 Ask questions about a set of PDFs (Arabic first) and get answers that cite the pages they come from.
 
-The PDFs are processed on a PC into one SQLite database, `content.db`: page text, chunks,
-embedding vectors and a keyword index. A question then goes through the three RAG steps:
+The PDFs are processed on a PC into one SQLite database, `output/content.db`: page text, chunks,
+embedding vectors and a keyword index.
+
+```
+input/<book>.pdf ─► extract (Dark Line) ─► chunk (+ Arabic normalization) ─► embed (OpenRouter) ─► output/content.db
+```
+
+A question then goes through the three RAG steps:
 
 1. **Retrieve**: hybrid search (meaning + keywords) over `content.db` finds the best chunks.
 2. **Augment**: those chunks go into the prompt as numbered sources.
 3. **Generate**: an LLM (DeepSeek V4.1 Flash through OpenRouter) answers from those sources only, citing them as [1], [2]…
 
-```
-pdf-rag/
-└── embedding/   PDFs → text → chunks → vectors → content.db (Python + Dark Line), search and answers, with a web UI
+```powershell
+.\scripts\web.ps1               # web UI: add PDFs, run extract → chunk → embed, inspect results, ask, try search
+.\scripts\build.ps1             # build content.db from the command line
+.\scripts\ask.ps1 "سؤالك"       # ask a question from the command line
 ```
 
-## Embedding pipeline
+Each PDF is one **book**. Its file name without `.pdf` is the book's **id and title**
+(`input/كتاب الفقه.pdf` → book `كتاب الفقه`). Every book gets its own folder in `output/`,
+so two books never share an output.
+
+## Web UI (easiest)
 
 ```powershell
-.\embedding\scripts\web.ps1     # web UI: add PDFs, run extract → chunk → embed, inspect results, ask, try search
-.\embedding\scripts\build.ps1   # build content.db from the command line
-.\embedding\scripts\ask.ps1 "سؤالك"   # ask a question from the command line
+.\scripts\web.ps1        # http://127.0.0.1:8765, opens the browser
 ```
 
-See [embedding/README.md](embedding/README.md).
+- **Add PDFs** (button or drag & drop) into `input/`; **Remove** deletes a PDF and its output folder.
+- See each book's status: pages, extracted, chunks, embedded (`cached/total`), in `content.db`.
+- **Process selected**: extract → chunk → embed those books (does not touch `content.db`).
+- **Process all & build content.db**: every book, then rebuild `content.db`. Live log below.
+- **View**: the PDF next to its extracted pages or its chunks, to check extraction quality.
+- **Ask the books**: a question in, an answer out, written by the answer model from the retrieved
+  chunks only, with clickable citations [n] that open the source passage (and "Show in PDF").
+  The answer streams in; the status line shows tokens, cost and timings. Ctrl+Enter sends.
+- **Try search**: query `content.db` per book (or all books), in
+  **Hybrid**, **Semantic** or **Keyword** mode, with scores, ranks, timings, highlighted matches
+  and "Show in PDF". Toggle the query instruction to compare.
+- **Settings**: pick the embedding model from the Arabic shortlist (live OpenRouter price per
+  1M tokens and the estimated cost for your books on every card), the vector size it allows,
+  API key, provider, query instruction, chunk sizes, OCR. Saved to `config.json` (the key to
+  `.env`, git-ignored). The header always shows the current model and its price, and the Run
+  card estimates what the next run will cost.
+
+## Embedding models (`pipeline/models.py`)
+
+| Model | Price / 1M tokens* | Sizes it can store | Notes |
+|---|---|---|---|
+| `qwen/qwen3-embedding-8b` | $0.01 | 256 … 4096 (default 1024) | Query instruction prefix; best value |
+| `baai/bge-m3` | $0.01 | 1024 only | Most tested on Arabic; no prefixes |
+| `intfloat/multilingual-e5-large` | $0.01 | 1024 only | `query:` / `passage:` prefixes; 512-token chunks |
+| `openai/text-embedding-3-large` | $0.13 | 256 … 3072 (default 1024) | OpenAI's best; no prefixes |
+| `openai/text-embedding-3-small` | $0.02 | 256 … 1536 (default 1536) | Cheap; weaker on Arabic |
+| `cohere/embed-5-pro` | $0.12 | 256 … 2048 (default 1024) | Sends `input_type` document/query |
+| `google/gemini-embedding-2` | $0.20 | 768 / 1536 / 3072 (default 768) | Google's newest; `task: search result \| query:` / `title: none \| text:` prefixes (no `input_type`) |
+| `google/gemini-embedding-001` | $0.15 | 768 / 1536 / 3072 (default 768) | Sends `input_type`; vectors re-normalized |
+
+\*Fetched live from OpenRouter's public catalog in the UI; the table shows the 2026-12-21 prices.
+`content.db` records the exact `query_format` and `document_format` used, so a search wraps
+queries the same way.
+
+The server listens on 127.0.0.1 only.
+
+## Command line
+
+```powershell
+.\scripts\build.ps1                          # all books, then content.db
+.\scripts\build.ps1 --only "كتاب الفقه"      # one book's folder only
+```
+
+| Option | What it does |
+|---|---|
+| `--only "Book A" "Book B"` | Process only these books (updates their folders, leaves `content.db` alone) |
+| `--force` | Extract again even if the PDF has not changed |
+| `--no-embed` | No API calls: use cached vectors only |
+| `--prune` | Delete output folders whose PDF was removed from `input/` |
+| `--ocr off\|auto\|force`, `--lang ar` | Override the extraction settings for this run |
+| `--model M`, `--dims N`, `--base-url URL` | Override the embedding settings for this run |
+| `--strip-diacritics` / `--no-strip-diacritics` | Override `embed.strip_diacritics` for this run |
+| `--input DIR` / `--output DIR` | Use other folders |
+
+## Settings (`config.json`) and API key
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `extract.ocr` | `auto` | OCR only pages without text (`off`, `force`) |
+| `extract.lang` | `null` | OCR language hint, e.g. `ar` |
+| `chunk.target_chars` / `max_chars` | 1200 / 2000 | Chunk size (paragraphs packed up to target; never above max) |
+| `chunk.overlap_chars` | 200 | Trailing paragraphs repeated at the start of the next chunk |
+| `embed.model` | `qwen/qwen3-embedding-8b` | Any OpenRouter embedding model |
+| `embed.dimensions` | 1024 | Vector length stored (longer vectors are cut and re-normalized) |
+| `embed.provider` | `null` | Pin one OpenRouter provider (`allow_fallbacks: false`) |
+| `embed.batch_size` | 64 | Chunks per API request |
+| `embed.strip_diacritics` | `true` | Remove Arabic diacritics (harakat, shadda, tanween, sukun, Quranic marks) from the text sent to the embeddings API, for chunks and queries. Changing it re-embeds every book (both versions stay cached). Keyword search always ignores diacritics |
+| `embed.query_instruction` | "Given a question, retrieve passages from the book that answer it" | Query-side prefix for instruction-aware models (Qwen3-Embedding); `null` for others (bge-m3, OpenAI) |
+| `answer.model` | `deepseek/deepseek-v4.1-flash-1214` | OpenRouter chat model that writes answers (`~deepseek/deepseek-flash-latest` follows the newest Flash) |
+| `answer.mode` | `hybrid` | How chunks are retrieved for a question (`semantic`, `keyword`) |
+| `answer.k` | 8 | Chunks retrieved per question |
+| `answer.max_context_chars` | 16000 | Most chunk text put in the prompt (lower-ranked chunks dropped past it) |
+| `answer.temperature` / `max_tokens` | 0.2 / 2000 | Generation settings |
+| `answer.reasoning` | `off` | `low`/`medium`/`high`: the model thinks before answering (slower; thinking counts toward `max_tokens`) |
+
+The key is read from the `OPENROUTER_API_KEY` environment variable, else from `.env`
+(`OPENROUTER_API_KEY=sk-or-...`), which the web UI writes.
+
+## What each step does
+
+1. **Extract**: Dark Line exports Markdown with page markers; one file per page. Skipped when the
+   PDF (SHA-256), the settings and the Dark Line version are unchanged.
+2. **Chunk**: paragraphs packed into chunks that keep page ranges and the current heading.
+   `text_norm` applies normalization **ar-v2** (`pipeline/normalize.py`): harakat in presentation
+   forms fixed, NFKC, no diacritics, no tatweel, أ/إ/آ/ٱ → ا, no Markdown marks; it feeds the keyword
+   index. `text_embed` is what gets embedded: the same text, keeping the diacritics when
+   `embed.strip_diacritics` is off. Queries must be normalized the same way.
+3. **Embed**: vectors through the OpenAI-compatible `/embeddings` endpoint, L2-normalized float32.
+   Cached per book in `embeddings.sqlite` by (model, dimensions, text hash): re-runs pay only for new text.
+4. **Assemble**: `content.db` rebuilt from all book folders, written atomically.
+
+## Search
+
+`pipeline/search.py` searches `content.db` (the web UI's Try search uses it):
+
+1. `q = normalize(query)` (ar-v2) for keyword search. For the embedded query, remove diacritics
+   only when `meta.strip_diacritics` is `"1"` (missing = `"1"`).
+2. **Semantic**: embed `meta.query_format` with `{text}` replaced by `q` (e.g.
+   `"Instruct: …\nQuery:{text}"` for Qwen3, `"query: {text}"` for e5, `"{text}"` for bge-m3)
+   with `meta.embedding_model` at `meta.embedding_dims` (and `meta.embedding_provider` pinned if
+   set); cut to `embedding_dims` and L2-normalize; score = dot product with each chunk vector of
+   the selected book.
+3. **Keyword**: FTS5 `MATCH '"word1"* OR "word2"*'` over `chunks_fts`, ordered by `bm25`.
+4. **Hybrid**: Reciprocal Rank Fusion over the top 30 of each list: `score = Σ 1 / (60 + rank)`.
+
+## Answers (RAG)
+
+`pipeline/answer.py` answers a question in three steps:
+
+1. **Retrieve**: `search.search()` with `answer.mode` and `answer.k` (keyword only if `content.db`
+   has no vectors yet).
+2. **Augment**: the results become sources `[1]…[k]` in rank order (book, pages, heading, original
+   text with diacritics), up to `answer.max_context_chars`. The system prompt tells the model to use
+   only those sources, cite every statement as `[n]`, say so when the sources do not answer, and
+   reply in the question's language.
+3. **Generate**: `POST {embed.base_url}/chat/completions` with `answer.model`, streamed. OpenRouter
+   reports tokens and cost per answer. No sources found: no LLM call.
+
+```powershell
+.\scripts\ask.ps1 "ما حكم الشك بين الثالثة والرابعة؟"
+.\scripts\ask.ps1 "..." --book "كتاب الفقه" --k 12 --reasoning low --model "~deepseek/deepseek-flash-latest"
+```
+
+A typical answer with the default settings costs about $0.0003 (≈4,500 prompt tokens).
+
+## Output
+
+```
+output/
+├── content.db                 everything search needs, all books in one file
+└── <book>/                    one folder per PDF
+    ├── book.json              id, title, file, sha256, page count, pages without text, settings
+    ├── book.md                Dark Line's full Markdown export (for checking)
+    ├── pages/0001.md …        one file per page (empty file = page with no text)
+    ├── chunks.jsonl           the chunks (text, text_norm, text_embed, pages, heading, hash)
+    └── embeddings.sqlite      cached vectors
+```
+
+## content.db (schema v1)
+
+All books share one database; every row carries its book's `doc_id`.
+
+| Table | Contents |
+|---|---|
+| `meta` | `schema_version`, `built_at`, `embedding_model`, `embedding_dims`, `embedding_provider`, `query_format`, `document_format`, `normalization`, `strip_diacritics` (`1`/`0`) |
+| `documents` | One row per book: `id` (= file name), `title`, `file_name`, `page_count`, `sha256` |
+| `pages` | `(doc_id, page, text)`: the full text of every page |
+| `chunks` | `doc_id`, `ord`, `page_start`, `page_end`, `heading`, `text`, `text_norm` |
+| `chunk_vecs` | `(chunk_id, embedding)`: little-endian float32, L2-normalized (cosine = dot product) |
+| `chunks_fts` | FTS5 keyword index over `chunks.text_norm` |
+
+`meta.embedding_model` is set only when every chunk has a vector. A search covers one book
+with `WHERE doc_id = ?` (or all books without it).
+
+## Code
+
+| File | Role |
+|---|---|
+| `build_db.py` | Entry point: runs the steps |
+| `pipeline/books.py` | Finds books in `input/`, names their folders |
+| `pipeline/extract.py` | Dark Line export, page split, `book.json` |
+| `pipeline/normalize.py` | Arabic normalization (ar-v2), optional diacritics removal |
+| `pipeline/chunk.py` | Chunking |
+| `pipeline/embed.py` | Embeddings API client and per-book vector cache |
+| `pipeline/db.py` | `content.db` schema and assembly |
+| `pipeline/search.py` | Search over `content.db` (semantic, keyword, hybrid) |
+| `pipeline/answer.py`, `ask.py` | Answers: retrieve → sources in the prompt → chat model (RAG steps 2–3) |
+| `pipeline/models.py` | The model shortlist: sizes, prefixes, live prices |
+| `pipeline/config.py`, `pipeline/apikey.py` | `config.json` and the API key |
+| `web/server.py`, `web/static/` | The web UI (standard library HTTP server + plain HTML/JS) |
+
+Requires Python 3.11+ and the Darkline CLI (`darkline`) on `PATH`. No Python packages.
