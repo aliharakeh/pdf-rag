@@ -13,6 +13,7 @@
     <h1>pdf-rag <span class="muted">· embedding</span></h1>
     <div class="topbar-status">
       <span id="model-chip" class="chip">model…</span>
+      <span id="answer-chip" class="chip">answers…</span>
       <span id="key-chip" class="chip">API key…</span>
       <span id="db-chip" class="chip">content.db…</span>
       <button type="button" id="open-settings">Settings</button>
@@ -69,6 +70,29 @@
       <p class="muted small">Process selected updates those books' folders (extract → chunk → embed) without touching content.db.
         Process all also rebuilds content.db from every book. Vectors are cached, so re-runs only pay for new text.</p>
       <pre id="log" class="log" role="log" aria-label="Pipeline output" tabindex="0"></pre>
+    </section>
+
+    <section class="card" aria-labelledby="ask-title">
+      <div class="card-head">
+        <h2 id="ask-title">Ask the books</h2>
+        <span id="ask-meta" class="muted small"></span>
+      </div>
+      <form id="ask-form" class="search-form">
+        <label>Book
+          <select name="book"><option value="">All books</option></select>
+        </label>
+        <label class="grow">Question
+          <textarea name="question" dir="auto" rows="2" required placeholder="اكتب سؤالك عن الكتاب…"></textarea>
+        </label>
+        <button type="submit" class="primary">Ask</button>
+        <button type="button" id="ask-stop" class="danger" hidden>Stop</button>
+      </form>
+      <p class="muted small">Retrieves the best chunks from <code>content.db</code> (same search as below), gives them to the
+        answer model as numbered sources, and the model answers from those sources only, citing them as [1], [2]…
+        Ctrl+Enter sends.</p>
+      <p id="ask-info" class="small" role="status"></p>
+      <div id="answer" class="answer" dir="auto" aria-live="polite" hidden></div>
+      <div id="ask-sources" class="sources"></div>
     </section>
 
     <section class="card" aria-labelledby="search-title">
@@ -155,6 +179,39 @@
           <input name="provider" spellcheck="false" placeholder="e.g. nebius, deepinfra">
         </label>
         <label>API base URL <input name="base_url" type="url" required spellcheck="false"></label>
+      </fieldset>
+      <fieldset>
+        <legend>Answers (Ask the books)</legend>
+        <label>Answer model (any OpenRouter chat model)
+          <input name="answer_model" list="answer-models" required spellcheck="false">
+          <datalist id="answer-models"></datalist>
+        </label>
+        <p id="answer-price" class="muted small"></p>
+        <div class="row">
+          <label>Retrieval
+            <select name="answer_mode">
+              <option value="hybrid">Hybrid</option>
+              <option value="semantic">Semantic</option>
+              <option value="keyword">Keyword</option>
+            </select>
+          </label>
+          <label>Chunks retrieved <input name="answer_k" type="number" min="1" max="50" required></label>
+          <label>Max context chars <input name="answer_max_context_chars" type="number" min="1000" max="400000" step="1000" required></label>
+        </div>
+        <div class="row">
+          <label>Reasoning
+            <select name="answer_reasoning">
+              <option value="off">off (fastest)</option>
+              <option value="low">low</option>
+              <option value="medium">medium</option>
+              <option value="high">high</option>
+            </select>
+          </label>
+          <label>Temperature <input name="answer_temperature" type="number" min="0" max="2" step="0.1" required></label>
+          <label>Max answer tokens <input name="answer_max_tokens" type="number" min="64" max="64000" required></label>
+        </div>
+        <p class="muted small">Reasoning lets the model think before answering: better on hard questions, slower,
+          and its thinking tokens count toward the max answer tokens.</p>
       </fieldset>
       <fieldset>
         <legend>Chunking</legend>

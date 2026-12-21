@@ -95,6 +95,11 @@ function renderHeader(s) {
     el("strong", {}, money(est.cost_usd)),
     ` with ${m.label} (${perM(m.price_usd_per_m)}, ${m.price_source}). Rough estimate.`);
 
+  const answerChip = $("#answer-chip");
+  const a = s.config.answer;
+  answerChip.textContent = `Answers: ${a.model.replace(/^~?[^/]+\//, "")}`;
+  answerChip.title = `${a.model} · ${a.mode} retrieval · ${a.k} chunks · reasoning ${a.reasoning}`;
+
   const key = $("#key-chip");
   key.textContent = s.api_key ? `API key ✓ (${s.api_key})` : "No API key";
   key.className = `chip ${s.api_key ? "ok" : "warn"}`;
@@ -335,6 +340,8 @@ function openSettings() {
   for (const k of ["target_chars", "max_chars", "overlap_chars"]) f[k].value = c.chunk[k];
   f.ocr.value = c.extract.ocr;
   f.lang.value = c.extract.lang ?? "";
+  for (const k of ["model", "mode", "k", "max_context_chars", "reasoning", "temperature", "max_tokens"]) f[`answer_${k}`].value = c.answer[k];
+  showAnswerPrice();
   $("#key-source").textContent = $("#key-chip").classList.contains("ok")
     ? `A key is saved (${$("#key-chip").textContent.replace(/^API key ✓ /, "")}). Type a new one to replace it.`
     : "No key yet. Create one at openrouter.ai/keys and paste it here; it is stored in embedding/.env (git-ignored).";
@@ -355,6 +362,11 @@ async function saveSettings(event) {
       query_instruction: f.query_instruction.value.trim() || null,
       strip_diacritics: f.strip_diacritics.checked,
     },
+    answer: {
+      model: f.answer_model.value.trim(), mode: f.answer_mode.value, k: +f.answer_k.value,
+      max_context_chars: +f.answer_max_context_chars.value, reasoning: f.answer_reasoning.value,
+      temperature: +f.answer_temperature.value, max_tokens: +f.answer_max_tokens.value,
+    },
   };
   try {
     await api("POST", "/api/config", cfg);
@@ -365,6 +377,28 @@ async function saveSettings(event) {
   } catch (e) {
     $("#settings-error").textContent = e.message;
   }
+}
+
+let answerPriceTimer = null;
+function showAnswerPrice() {
+  clearTimeout(answerPriceTimer);
+  answerPriceTimer = setTimeout(async () => {
+    const id = $("#settings-form").answer_model.value.trim();
+    const out = $("#answer-price");
+    if (!id) { out.textContent = ""; return; }
+    out.textContent = "Looking up the price…";
+    try {
+      const m = await api("GET", `/api/answer-model?id=${encodeURIComponent(id)}`);
+      const list = $("#answer-models");
+      if (!list.children.length) list.replaceChildren(...m.suggestions.map((s) => el("option", { value: s.id }, s.note)));
+      if ($("#settings-form").answer_model.value.trim() !== id) return;
+      out.textContent = m.found
+        ? `${m.name}: $${+m.input_usd_per_m.toFixed(4)} in / $${+m.output_usd_per_m.toFixed(4)} out per 1M tokens · ${m.context_tokens.toLocaleString()}-token context (live).`
+        : m.error ? `Price unavailable (${m.error}).` : "Not in OpenRouter's catalog: check the model id.";
+    } catch (e) {
+      out.textContent = e.message;
+    }
+  }, 300);
 }
 
 async function clearKey() {
@@ -419,11 +453,12 @@ function showTab(tab) {
 
 async function loadSearchBooks() {
   const data = await api("GET", "/api/search/books");
-  const select = $("#search-form").book;
-  const current = select.value;
-  select.replaceChildren(el("option", { value: "" }, "All books"),
-    ...data.books.map((b) => el("option", { value: b.id }, `${b.title} (${b.vectors}/${b.chunks} vectors)`)));
-  if (data.books.some((b) => b.id === current)) select.value = current;
+  for (const select of [$("#search-form").book, $("#ask-form").book]) {
+    const current = select.value;
+    select.replaceChildren(el("option", { value: "" }, "All books"),
+      ...data.books.map((b) => el("option", { value: b.id }, `${b.title} (${b.vectors}/${b.chunks} vectors)`)));
+    if (data.books.some((b) => b.id === current)) select.value = current;
+  }
 
   const m = data.meta;
   const meta = $("#search-meta");
@@ -506,6 +541,187 @@ async function runSearch(event) {
   }
 }
 
+// ---------------------------------------------------------------- ask (RAG: retrieve → augment → generate)
+
+const askState = { controller: null, text: "", sources: [], frame: 0 };
+const DIGITS = "0-9\u0660-\u0669\u06F0-\u06F9"; // ASCII, Arabic-Indic and Persian digits
+const toInt = (s) => +s.replace(/[\u0660-\u0669]/g, (d) => d.charCodeAt(0) - 0x0660)
+  .replace(/[\u06F0-\u06F9]/g, (d) => d.charCodeAt(0) - 0x06F0);
+const INLINE = new RegExp(`\\*\\*(.+?)\\*\\*|\\[([${DIGITS}]+(?:\\s*[,،]\\s*[${DIGITS}]+)*)\\]`, "gu");
+
+function focusSource(n) {
+  const card = document.getElementById(`source-${n}`);
+  if (!card) return;
+  card.open = true;
+  card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  card.classList.remove("flash");
+  void card.offsetWidth; // restart the animation
+  card.classList.add("flash");
+}
+
+// Answer text → DOM: **bold**, citations [n] as buttons. No HTML from the model is ever parsed.
+function inline(text) {
+  const out = [];
+  let last = 0;
+  for (const m of text.matchAll(INLINE)) {
+    out.push(text.slice(last, m.index));
+    if (m[1] != null) out.push(el("strong", {}, inline(m[1])));
+    else for (const part of m[2].split(/\s*[,،]\s*/)) {
+      const n = toInt(part);
+      const s = askState.sources.find((x) => x.n === n);
+      out.push(el("button", {
+        type: "button", class: "cite", onclick: () => focusSource(n),
+        title: s ? `${s.title}, ${s.page_start === s.page_end ? `page ${s.page_start}` : `pages ${s.page_start}–${s.page_end}`}` : "unknown source",
+      }, String(n)));
+    }
+    last = m.index + m[0].length;
+  }
+  out.push(text.slice(last));
+  return out;
+}
+
+function renderAnswer() {
+  askState.frame = 0;
+  const blocks = [];
+  let list = null;
+  for (const line of askState.text.split("\n")) {
+    const t = line.trim();
+    const item = t.match(new RegExp(`^(?:[-*•]|[${DIGITS}]+[.)])\\s+(.*)`, "u"));
+    if (item) {
+      if (!list) blocks.push(list = el(/^[-*•]/.test(t) ? "ul" : "ol"));
+      list.append(el("li", {}, inline(item[1])));
+      continue;
+    }
+    list = null;
+    if (!t) continue;
+    const heading = t.match(/^#{1,6}\s+(.*)/);
+    blocks.push(heading ? el("p", { class: "answer-h" }, el("strong", {}, inline(heading[1]))) : el("p", {}, inline(t)));
+  }
+  $("#answer").replaceChildren(...blocks);
+}
+
+function renderSources(sources, query) {
+  const pattern = highlightPattern(query);
+  $("#ask-sources").replaceChildren(...(sources.length ? [el("h3", {}, `Sources (${sources.length})`)] : []),
+    ...sources.map((s) => {
+      const book = state.books.find((b) => b.id === s.doc_id);
+      const pages = s.page_start === s.page_end ? `page ${s.page_start}` : `pages ${s.page_start}–${s.page_end}`;
+      return el("details", { class: "source", id: `source-${s.n}` },
+        el("summary", {},
+          el("span", { class: "cite static" }, String(s.n)),
+          el("bdi", {}, s.title), ` · ${pages}`, s.heading ? [" · ", el("bdi", {}, s.heading)] : null),
+        el("div", { class: "source-tools" },
+          el("span", { class: "badge" }, [s.semantic_rank ? `semantic #${s.semantic_rank}` : null,
+            s.keyword_rank ? `keyword #${s.keyword_rank}` : null].filter(Boolean).join(" · ") || "retrieved"),
+          book ? el("button", { type: "button", class: "link", onclick: () => openViewer(book, s.page_start) }, "Show in PDF") : null),
+        el("p", { class: "result-text", dir: "auto" }, highlighted(s.text, pattern)));
+    }));
+}
+
+function markCited() {
+  const cited = new Set([...$("#answer").querySelectorAll(".cite")].map((b) => +b.textContent));
+  for (const s of askState.sources) document.getElementById(`source-${s.n}`)?.classList.toggle("cited", cited.has(s.n));
+}
+
+function setAsking(on) {
+  $("#ask-form").querySelector("button[type=submit]").disabled = on;
+  $("#ask-stop").hidden = !on;
+}
+
+function doneInfo(ev, retrieval) {
+  const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
+  const tokens = ev.prompt_tokens != null
+    ? `${ev.prompt_tokens.toLocaleString()} in / ${ev.completion_tokens.toLocaleString()} out tokens`
+      + (ev.reasoning_tokens ? ` (${ev.reasoning_tokens.toLocaleString()} reasoning)` : "") : null;
+  return [ev.model, `${askState.sources.length} sources (${retrieval.mode}, ${retrieval.retrieval_ms} ms)`, tokens,
+    ev.cost_usd != null ? money(ev.cost_usd) : null,
+    ev.first_token_ms != null ? `first words ${secs(ev.first_token_ms)}` : null,
+    ev.total_ms != null ? `answer ${secs(ev.total_ms)}` : null].filter(Boolean).join(" · ");
+}
+
+async function askQuestion(event) {
+  event.preventDefault();
+  const f = $("#ask-form");
+  const info = $("#ask-info");
+  const answer = $("#answer");
+  askState.controller?.abort();
+  const controller = askState.controller = new AbortController();
+  Object.assign(askState, { text: "", sources: [] });
+  answer.hidden = true;
+  answer.replaceChildren();
+  $("#ask-sources").replaceChildren();
+  info.classList.remove("error-text");
+  info.textContent = "Retrieving passages…";
+  setAsking(true);
+  let retrieval = null, finished = false;
+
+  const handle = (ev) => {
+    if (ev.type === "retrieval") {
+      retrieval = ev;
+      askState.sources = ev.sources;
+      renderSources(ev.sources, ev.query_normalized);
+      info.textContent = `${ev.sources.length} sources found (${ev.mode}, ${ev.retrieval_ms} ms)`
+        + (ev.note ? ` · ${ev.note}` : "") + ` · ${ev.settings.model} is writing…`;
+      $("#ask-meta").textContent = `${ev.settings.model} · ${ev.settings.k} chunks · reasoning ${ev.settings.reasoning}`;
+    } else if (ev.type === "delta") {
+      askState.text += ev.text;
+      answer.hidden = false;
+      askState.frame ||= requestAnimationFrame(renderAnswer);
+    } else if (ev.type === "done") {
+      finished = true;
+      if (ev.no_sources) {
+        info.textContent = "No passage matches this question, so nothing was sent to the answer model.";
+        return;
+      }
+      cancelAnimationFrame(askState.frame);
+      renderAnswer();
+      markCited();
+      info.textContent = doneInfo(ev, retrieval)
+        + (ev.finish_reason === "length" ? " · ⚠ cut off at the max answer tokens (Settings)" : "");
+    } else if (ev.type === "error") {
+      finished = true;
+      info.classList.add("error-text");
+      info.textContent = ev.error;
+    }
+  };
+
+  try {
+    const res = await fetch("/api/ask", {
+      method: "POST", signal: controller.signal,
+      headers: { "X-PDF-RAG": "1", "Content-Type": "application/json" },
+      body: JSON.stringify({ question: f.question.value, book: f.book.value || null }),
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      let nl;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (line) handle(JSON.parse(line));
+      }
+    }
+    if (!finished) throw new Error("The answer stopped before the end (connection closed).");
+  } catch (e) {
+    if (e.name === "AbortError") {
+      info.textContent = "Stopped.";
+    } else {
+      info.classList.add("error-text");
+      info.textContent = e.message;
+    }
+    if (askState.text) { renderAnswer(); markCited(); }
+  } finally {
+    if (askState.controller === controller) {
+      askState.controller = null;
+      setAsking(false);
+    }
+  }
+}
+
 // ---------------------------------------------------------------- wiring
 
 function init() {
@@ -537,6 +753,12 @@ function init() {
   $("#clear-key").addEventListener("click", clearKey);
 
   $("#search-form").addEventListener("submit", runSearch);
+  $("#ask-form").addEventListener("submit", askQuestion);
+  $("#ask-form").question.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("#ask-form").requestSubmit(); }
+  });
+  $("#ask-stop").addEventListener("click", () => askState.controller?.abort());
+  $("#settings-form").answer_model.addEventListener("input", showAnswerPrice);
 
   $("#tab-pages").addEventListener("click", () => showTab("pages"));
   $("#tab-chunks").addEventListener("click", () => showTab("chunks"));

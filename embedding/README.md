@@ -21,6 +21,9 @@ so two books never share an output.
 - **Process selected**: extract → chunk → embed those books (does not touch `content.db`).
 - **Process all & build content.db**: every book, then rebuild `content.db`. Live log below.
 - **View**: the PDF next to its extracted pages or its chunks, to check extraction quality.
+- **Ask the books**: a question in, an answer out, written by the answer model from the retrieved
+  chunks only, with clickable citations [n] that open the source passage (and "Show in PDF").
+  The answer streams in; the status line shows tokens, cost and timings. Ctrl+Enter sends.
 - **Try search**: query `content.db` per book (or all books), in
   **Hybrid**, **Semantic** or **Keyword** mode, with scores, ranks, timings, highlighted matches
   and "Show in PDF". Toggle the query instruction to compare.
@@ -81,6 +84,12 @@ The server listens on 127.0.0.1 only.
 | `embed.batch_size` | 64 | Chunks per API request |
 | `embed.strip_diacritics` | `true` | Remove Arabic diacritics (harakat, shadda, tanween, sukun, Quranic marks) from the text sent to the embeddings API, for chunks and queries. Changing it re-embeds every book (both versions stay cached). Keyword search always ignores diacritics |
 | `embed.query_instruction` | "Given a question, retrieve passages from the book that answer it" | Query-side prefix for instruction-aware models (Qwen3-Embedding); `null` for others (bge-m3, OpenAI) |
+| `answer.model` | `deepseek/deepseek-v4.1-flash-1214` | OpenRouter chat model that writes answers (`~deepseek/deepseek-flash-latest` follows the newest Flash) |
+| `answer.mode` | `hybrid` | How chunks are retrieved for a question (`semantic`, `keyword`) |
+| `answer.k` | 8 | Chunks retrieved per question |
+| `answer.max_context_chars` | 16000 | Most chunk text put in the prompt (lower-ranked chunks dropped past it) |
+| `answer.temperature` / `max_tokens` | 0.2 / 2000 | Generation settings |
+| `answer.reasoning` | `off` | `low`/`medium`/`high`: the model thinks before answering (slower; thinking counts toward `max_tokens`) |
 
 The key is read from the `OPENROUTER_API_KEY` environment variable, else from `embedding/.env`
 (`OPENROUTER_API_KEY=sk-or-...`), which the web UI writes.
@@ -111,6 +120,26 @@ The key is read from the `OPENROUTER_API_KEY` environment variable, else from `e
    the selected book.
 3. **Keyword**: FTS5 `MATCH '"word1"* OR "word2"*'` over `chunks_fts`, ordered by `bm25`.
 4. **Hybrid**: Reciprocal Rank Fusion over the top 30 of each list: `score = Σ 1 / (60 + rank)`.
+
+## Answers (RAG)
+
+`pipeline/answer.py` answers a question in three steps:
+
+1. **Retrieve**: `search.search()` with `answer.mode` and `answer.k` (keyword only if `content.db`
+   has no vectors yet).
+2. **Augment**: the results become sources `[1]…[k]` in rank order (book, pages, heading, original
+   text with diacritics), up to `answer.max_context_chars`. The system prompt tells the model to use
+   only those sources, cite every statement as `[n]`, say so when the sources do not answer, and
+   reply in the question's language.
+3. **Generate**: `POST {embed.base_url}/chat/completions` with `answer.model`, streamed. OpenRouter
+   reports tokens and cost per answer. No sources found: no LLM call.
+
+```powershell
+.\embedding\scripts\ask.ps1 "ما حكم الشك بين الثالثة والرابعة؟"
+.\embedding\scripts\ask.ps1 "..." --book "كتاب الفقه" --k 12 --reasoning low --model "~deepseek/deepseek-flash-latest"
+```
+
+A typical answer with the default settings costs about $0.0003 (≈4,500 prompt tokens).
 
 ## Output
 
@@ -153,6 +182,7 @@ with `WHERE doc_id = ?` (or all books without it).
 | `pipeline/embed.py` | Embeddings API client and per-book vector cache |
 | `pipeline/db.py` | `content.db` schema and assembly |
 | `pipeline/search.py` | Search over `content.db` (semantic, keyword, hybrid) |
+| `pipeline/answer.py`, `ask.py` | Answers: retrieve → sources in the prompt → chat model (RAG steps 2–3) |
 | `pipeline/models.py` | The model shortlist: sizes, prefixes, live prices |
 | `pipeline/config.py`, `pipeline/apikey.py` | `config.json` and the API key |
 | `web/server.py`, `web/static/` | The web UI (standard library HTTP server + plain HTML/JS) |

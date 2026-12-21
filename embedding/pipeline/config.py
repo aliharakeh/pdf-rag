@@ -24,6 +24,17 @@ DEFAULTS: dict = {
         # embeddings API, for chunks and queries alike. Keyword search ignores them either way.
         "strip_diacritics": True,
     },
+    # Answering questions (RAG steps 2-3): retrieve chunks, put them in the prompt, ask a chat model.
+    # Same OpenRouter key and base_url as the embeddings.
+    "answer": {
+        "model": "deepseek/deepseek-v4.1-flash-1214",
+        "mode": "hybrid",            # how chunks are retrieved: hybrid, semantic or keyword
+        "k": 8,                      # chunks retrieved per question
+        "max_context_chars": 16000,  # chunk text sent to the model at most
+        "temperature": 0.2,
+        "max_tokens": 2000,
+        "reasoning": "off",          # off, low, medium or high (thinking before answering: slower, costlier)
+    },
 }
 
 
@@ -65,6 +76,27 @@ def validate(cfg: dict) -> dict:
         raise ValueError("embed.batch_size must be between 1 and 512")
     from .models import check_dims
     check_dims(em["model"], em["dimensions"])
+
+    an = cfg["answer"]
+    an["model"] = str(an["model"]).strip()
+    if not an["model"]:
+        raise ValueError("answer.model is required")
+    if an["mode"] not in ("hybrid", "semantic", "keyword"):
+        raise ValueError("answer.mode must be hybrid, semantic or keyword")
+    an["k"] = int(an["k"])
+    an["max_context_chars"] = int(an["max_context_chars"])
+    an["temperature"] = float(an["temperature"])
+    an["max_tokens"] = int(an["max_tokens"])
+    if not 1 <= an["k"] <= 50:
+        raise ValueError("answer.k must be between 1 and 50")
+    if not 1000 <= an["max_context_chars"] <= 400000:
+        raise ValueError("answer.max_context_chars must be between 1000 and 400000")
+    if not 0 <= an["temperature"] <= 2:
+        raise ValueError("answer.temperature must be between 0 and 2")
+    if not 64 <= an["max_tokens"] <= 64000:
+        raise ValueError("answer.max_tokens must be between 64 and 64000")
+    if an["reasoning"] not in ("off", "low", "medium", "high"):
+        raise ValueError("answer.reasoning must be off, low, medium or high")
     return cfg
 
 

@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 EMBEDDING_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(EMBEDDING_DIR))
 
-from pipeline import apikey, models, search  # noqa: E402
+from pipeline import answer, apikey, models, search  # noqa: E402
 from pipeline.books import Book, find_books, orphan_folders, sha256_of  # noqa: E402
 from pipeline.chunk import read_chunks  # noqa: E402
 from pipeline.config import load_config, save_config  # noqa: E402
@@ -272,6 +272,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "query_format": self._query_format(meta)})
             if parts == ["api", "models"]:
                 return self._json(models.catalog())
+            if parts == ["api", "answer-model"]:
+                return self._json(answer.model_info(query.get("id") or load_config()["answer"]["model"]))
             if len(parts) == 4 and parts[:2] == ["api", "books"]:
                 book = get_book(parts[2])
                 if parts[3] == "pdf":
@@ -359,6 +361,8 @@ class Handler(BaseHTTPRequestHandler):
                     ))
                 except search.EmbedError as e:
                     return self._error(HTTPStatus.BAD_GATEWAY, str(e))
+            if parts == ["api", "ask"]:
+                return self._ask(body)
             if parts == ["api", "config"]:
                 return self._json({"config": save_config(body)})
             if parts == ["api", "key"]:
@@ -371,6 +375,49 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.CONFLICT, str(e))
         except (ValueError, KeyError, TypeError) as e:
             return self._error(HTTPStatus.BAD_REQUEST, str(e))
+
+    # -- POST /api/ask {question, book}: retrieve → augment → generate, streamed as NDJSON events
+    def _ask(self, body: dict) -> None:
+        db_path = OUTPUT_DIR / "content.db"
+        if not db_path.exists():
+            raise ValueError("content.db is not built yet: run Process all")
+        question = str(body.get("question", "")).strip()
+        if not question:
+            raise ValueError("empty question")
+        if len(question) > 4000:
+            raise ValueError("question too long (4000 characters at most)")
+        cfg = load_config()
+        settings = answer.AnswerSettings.from_config(cfg)
+        meta = (summarize(db_path) or {}).get("meta") or {}
+        events = answer.ask(db_path, question, body.get("book") or None, settings,
+                            apikey.get_api_key(), self._query_format(meta))
+        try:
+            first = next(events)  # retrieval problems are plain JSON errors, before the stream starts
+        except (search.EmbedError, answer.AnswerError) as e:
+            return self._error(HTTPStatus.BAD_GATEWAY, str(e))
+
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+
+        def send(event: dict) -> None:
+            self.wfile.write((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8"))
+            self.wfile.flush()
+
+        try:
+            send(first | {"settings": {k: getattr(settings, k) for k in ("model", "k", "max_context_chars", "reasoning")}})
+            try:
+                for event in events:
+                    send(event)
+            except (answer.AnswerError, ValueError) as e:
+                send({"type": "error", "error": str(e)})
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass  # the page stopped reading (Stop button): drop the upstream request too
+        finally:
+            events.close()
 
     # -- DELETE /api/books/<id>   (the PDF and its output folder)
     def do_DELETE(self) -> None:
