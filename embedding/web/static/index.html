@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>pdf-rag · Embedding</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>pdf-rag <span class="muted">· embedding</span></h1>
+    <div class="topbar-status">
+      <span id="model-chip" class="chip">model…</span>
+      <span id="key-chip" class="chip">API key…</span>
+      <span id="db-chip" class="chip">content.db…</span>
+      <button type="button" id="open-settings">Settings</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="card" aria-labelledby="books-title">
+      <div class="card-head">
+        <h2 id="books-title">Books <span id="book-count" class="muted"></span></h2>
+        <label class="button primary" for="file-input">Add PDFs…</label>
+        <input id="file-input" type="file" accept="application/pdf,.pdf" multiple hidden>
+      </div>
+
+      <div id="drop-zone" class="drop-zone">
+        <p>Drop PDF files here. Each file becomes one book, named after the file.</p>
+        <p id="upload-status" class="muted" role="status"></p>
+      </div>
+
+      <div class="table-wrap">
+        <table id="books">
+          <thead>
+            <tr>
+              <th scope="col" class="col-check"><input type="checkbox" id="select-all" aria-label="Select all books"></th>
+              <th scope="col">Book</th>
+              <th scope="col" class="num">Pages</th>
+              <th scope="col">Extracted</th>
+              <th scope="col" class="num">Chunks</th>
+              <th scope="col">Embedded</th>
+              <th scope="col">content.db</th>
+              <th scope="col"><span class="visually-hidden">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <p id="empty-books" class="empty" hidden>No books yet: add PDF files above.</p>
+      </div>
+      <p id="orphans" class="note" hidden></p>
+    </section>
+
+    <section class="card" aria-labelledby="run-title">
+      <div class="card-head">
+        <h2 id="run-title">Run</h2>
+        <progress id="run-progress" aria-label="Pipeline running" hidden></progress>
+      </div>
+      <div class="run-bar">
+        <button type="button" id="run-selected" disabled>Process selected</button>
+        <button type="button" id="run-all" class="primary">Process all &amp; build content.db</button>
+        <button type="button" id="run-stop" class="danger" hidden>Stop</button>
+        <label><input type="checkbox" id="opt-force"> Re-extract unchanged PDFs</label>
+        <label><input type="checkbox" id="opt-no-embed"> Skip embedding</label>
+      </div>
+      <p id="estimate" class="estimate"></p>
+      <p class="muted small">Process selected updates those books' folders (extract → chunk → embed) without touching content.db.
+        Process all also rebuilds content.db from every book. Vectors are cached, so re-runs only pay for new text.</p>
+      <pre id="log" class="log" role="log" aria-label="Pipeline output" tabindex="0"></pre>
+    </section>
+
+    <section class="card" aria-labelledby="search-title">
+      <div class="card-head">
+        <h2 id="search-title">Try search</h2>
+        <span id="search-meta" class="muted small"></span>
+      </div>
+      <form id="search-form" class="search-form" role="search">
+        <label>Book
+          <select name="book"><option value="">All books</option></select>
+        </label>
+        <label class="grow">Query
+          <input name="query" type="search" dir="auto" required autocomplete="off" placeholder="اكتب سؤالًا أو كلمات من الكتاب…">
+        </label>
+        <label>Mode
+          <select name="mode">
+            <option value="hybrid">Hybrid</option>
+            <option value="semantic">Semantic</option>
+            <option value="keyword">Keyword</option>
+          </select>
+        </label>
+        <label>Results
+          <select name="k">
+            <option>5</option>
+            <option selected>10</option>
+            <option>20</option>
+          </select>
+        </label>
+        <label class="inline" title="Wrap the query the way the model expects (Qwen3 instruction, e5 'query:'). Turn off to compare.">
+          <input type="checkbox" name="use_query_format" checked> Query prefix
+        </label>
+        <button type="submit" class="primary">Search</button>
+      </form>
+      <p class="muted small">Searches <code>content.db</code>: same Arabic normalization as the chunks, the model recorded in
+        the database, vectors compared by cosine, keyword search with FTS5, Hybrid = both merged (RRF).
+        Books processed with “Process selected” appear here after “Process all”.</p>
+      <p id="search-info" class="small" role="status"></p>
+      <div id="search-results" class="results"></div>
+    </section>
+  </main>
+
+  <!-- Confirmation -->
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <h1 id="confirm-title">Are you sure?</h1>
+    <p id="confirm-text"></p>
+    <form method="dialog" class="dialog-actions">
+      <button value="cancel" autofocus>Cancel</button>
+      <button value="ok" id="confirm-ok" class="danger">OK</button>
+    </form>
+  </dialog>
+
+  <!-- Settings -->
+  <dialog id="settings-dialog" aria-labelledby="settings-title" class="wide">
+    <h1 id="settings-title">Settings</h1>
+    <form id="settings-form" method="dialog">
+      <fieldset>
+        <legend>Embedding model (Arabic shortlist)</legend>
+        <p class="muted small">Prices per 1 million input tokens from OpenRouter. The estimate is for embedding every chunk of
+          your current books once (rough: ~3 characters per token). Switching models re-embeds every book; vectors of
+          the other models stay cached, so switching back is free.</p>
+        <div id="model-cards" class="model-cards" role="radiogroup" aria-label="Embedding model"></div>
+        <p id="models-error" class="muted small"></p>
+        <div class="row">
+          <label>Dimensions (vector length stored)
+            <select name="dimensions" required></select>
+          </label>
+          <label>Batch size <input name="batch_size" type="number" min="1" max="512" required></label>
+        </div>
+        <label id="instruction-field">Query instruction (prefixed to search queries only)
+          <input name="query_instruction" spellcheck="false">
+        </label>
+        <label><input type="checkbox" name="strip_diacritics"> Remove Arabic diacritics before embedding</label>
+        <p class="muted small">Harakat, shadda, tanween, sukun… are removed from chunks and queries before they are
+          sent to the model. Changing this re-embeds every book (both versions stay cached). Keyword search always
+          ignores diacritics.</p>
+      </fieldset>
+      <fieldset>
+        <legend>Embeddings API (OpenRouter)</legend>
+        <label>API key
+          <input type="password" name="api_key" autocomplete="off" placeholder="sk-or-… (leave empty to keep the saved key)">
+        </label>
+        <p id="key-source" class="muted small"></p>
+        <label>Provider (optional, pins one host)
+          <input name="provider" spellcheck="false" placeholder="e.g. nebius, deepinfra">
+        </label>
+        <label>API base URL <input name="base_url" type="url" required spellcheck="false"></label>
+      </fieldset>
+      <fieldset>
+        <legend>Chunking</legend>
+        <div class="row">
+          <label>Target chars <input name="target_chars" type="number" min="200" max="20000" required></label>
+          <label>Max chars <input name="max_chars" type="number" min="200" max="20000" required></label>
+          <label>Overlap chars <input name="overlap_chars" type="number" min="0" max="19999" required></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Extraction (Dark Line)</legend>
+        <div class="row">
+          <label>OCR
+            <select name="ocr">
+              <option value="auto">auto (pages without text)</option>
+              <option value="off">off</option>
+              <option value="force">force (every page)</option>
+            </select>
+          </label>
+          <label>OCR language <input name="lang" placeholder="automatic, or e.g. ar" spellcheck="false"></label>
+        </div>
+      </fieldset>
+      <p id="settings-error" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" id="clear-key" class="danger">Remove saved key</button>
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button type="submit" value="save" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Book viewer -->
+  <dialog id="viewer" aria-labelledby="viewer-title" class="viewer" closedby="any">
+    <div class="viewer-head">
+      <h1 id="viewer-title" dir="auto"></h1>
+      <div class="tabs" role="tablist" aria-label="Extracted content">
+        <button type="button" role="tab" id="tab-pages" aria-selected="true" aria-controls="viewer-list">Pages</button>
+        <button type="button" role="tab" id="tab-chunks" aria-selected="false" aria-controls="viewer-list">Chunks</button>
+      </div>
+      <form method="dialog"><button aria-label="Close viewer">Close</button></form>
+    </div>
+    <div class="viewer-body">
+      <iframe id="viewer-pdf" title="PDF"></iframe>
+      <div id="viewer-list" class="viewer-list" role="tabpanel" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

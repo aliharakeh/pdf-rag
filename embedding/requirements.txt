@@ -1,0 +1,2 @@
+# Python dependencies for the embedding pipeline (none yet).
+# Planned: openai (OpenRouter-compatible client) once embedding is implemented.

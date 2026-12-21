@@ -1,0 +1,19 @@
+{
+  "extract": {
+    "ocr": "auto",
+    "lang": null
+  },
+  "chunk": {
+    "target_chars": 1200,
+    "max_chars": 2000,
+    "overlap_chars": 200
+  },
+  "embed": {
+    "base_url": "https://openrouter.ai/api/v1",
+    "model": "cohere/embed-5-pro",
+    "dimensions": 1024,
+    "batch_size": 64,
+    "provider": null,
+    "query_instruction": "Given a question, retrieve passages from the book that answer it"
+  }
+}
