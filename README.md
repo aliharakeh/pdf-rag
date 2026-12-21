@@ -31,22 +31,33 @@ so two books never share an output.
 .\scripts\web.ps1        # http://127.0.0.1:8765, opens the browser
 ```
 
-- **Add PDFs** (button or drag & drop) into `input/`; **Remove** deletes a PDF and its output folder.
-- See each book's status: pages, extracted, chunks, embedded (`cached/total`), in `content.db`.
-- **Process selected**: extract → chunk → embed those books (does not touch `content.db`).
-- **Process all & build content.db**: every book, then rebuild `content.db`. Live log below.
-- **View**: the PDF next to its extracted pages or its chunks, to check extraction quality.
-- **Ask the books**: a question in, an answer out, written by the answer model from the retrieved
-  chunks only, with clickable citations [n] that open the source passage (and "Show in PDF").
-  The answer streams in; the status line shows tokens, cost and timings. Ctrl+Enter sends.
-- **Try search**: query `content.db` per book (or all books), in
-  **Hybrid**, **Semantic** or **Keyword** mode, with scores, ranks, timings, highlighted matches
-  and "Show in PDF". Toggle the query instruction to compare.
-- **Settings**: pick the embedding model from the Arabic shortlist (live OpenRouter price per
-  1M tokens and the estimated cost for your books on every card), the vector size it allows,
-  API key, provider, query instruction, chunk sizes, OCR. Saved to `config.json` (the key to
-  `.env`, git-ignored). The header always shows the current model and its price, and the Run
-  card estimates what the next run will cost.
+The UI is built for phones first: four tabs in a bottom tab bar on a phone, a sidebar on a wide
+screen (it opens on Ask; links like `#search` open a tab directly). The status of the embedding model, answer model,
+API key and `content.db` is behind the button at the top right on a phone, and always in the sidebar
+on a wide screen.
+
+On a phone, filters and pipeline options are folded, the Ask box is pinned above the tab bar, a
+citation opens its source as a bottom sheet, and Settings shows one section at a time. "View page" shows a page's extracted text full screen; **Open PDF**
+opens the PDF in the browser's own viewer.
+
+- **Embedding**: totals (books, chunks, % embedded, `content.db` size), then the books.
+  - **Add PDFs** (button, or drop files anywhere) into `input/`; the trash icon deletes a PDF and its output folder.
+  - Each book's status: pages, extracted, chunks, embedded (`cached/total`), in `content.db`.
+  - **View**: the PDF next to its extracted pages or its chunks, to check extraction quality.
+  - **Pipeline**: **Process selected** runs extract → chunk → embed on those books without touching
+    `content.db`; **Process all & build content.db** runs every book, then rebuilds `content.db`.
+    Shows the estimated cost of the next run and a live log. A dot on the tab means a run is in progress.
+- **Search**: query `content.db` per book (or all books) as **Hybrid**, **Semantic** (embeddings)
+  or **Keyword** (normal full-text search, free), with scores, ranks, timings, highlighted matches
+  and "Show in PDF". Toggle the query prefix to compare.
+- **Ask (RAG)**: ask a question; the answer model replies from the retrieved chunks only. The answer
+  streams in, with clickable citations [n] that open the source passage in the Sources column
+  (and "Show in PDF"). The status line shows tokens, cost and timings. Ctrl+Enter sends.
+- **Settings**: embedding model from the Arabic shortlist (live OpenRouter price per 1M tokens and
+  the estimated cost for your books on every card), the vector size it allows, API key, provider,
+  query instruction, answer model and retrieval, chunk sizes, OCR. **Save changes** writes
+  `config.json` (and the key to `.env`, git-ignored); **Revert** undoes unsaved edits. Unsaved
+  edits stay while you switch tabs. **Appearance** (System / Light / Dark) is saved in the browser.
 
 ## Embedding models (`pipeline/models.py`)
 

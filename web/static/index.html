@@ -2,141 +2,391 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="light dark">
-  <title>pdf-rag · Embedding</title>
+  <meta name="theme-color" content="#f5f6fa" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0d0f14" media="(prefers-color-scheme: dark)">
+  <script>try { document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem("color-scheme") ?? "light dark"; } catch {}</script>
+  <title>pdf-rag</title>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
-    <h1>pdf-rag <span class="muted">· embedding</span></h1>
-    <div class="topbar-status">
-      <span id="model-chip" class="chip">model…</span>
-      <span id="answer-chip" class="chip">answers…</span>
-      <span id="key-chip" class="chip">API key…</span>
-      <span id="db-chip" class="chip">content.db…</span>
-      <button type="button" id="open-settings">Settings</button>
-    </div>
-  </header>
+  <!-- Icons (decorative: every use is aria-hidden) -->
+  <svg xmlns="http://www.w3.org/2000/svg" hidden>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/><path d="M8.5 11h7M8.5 14h4"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3m0 0L8 7m4-4 4 4"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8Z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-3 3 3 3m-6 0 2 2"/></symbol>
+    <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z"/><path d="M19 17v4M17 19h4"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+  </svg>
 
-  <main>
-    <section class="card" aria-labelledby="books-title">
-      <div class="card-head">
-        <h2 id="books-title">Books <span id="book-count" class="muted"></span></h2>
-        <label class="button primary" for="file-input">Add PDFs…</label>
-        <input id="file-input" type="file" accept="application/pdf,.pdf" multiple hidden>
+  <div class="app">
+    <!-- Sidebar: brand, primary navigation, live status -->
+    <aside class="sidebar">
+      <a class="brand" href="#ask">
+        <span class="brand-mark" aria-hidden="true"><svg class="icon"><use href="#i-file"/></svg></span>
+        <span>pdf-rag</span>
+      </a>
+      <!-- Phones: the current tab's name, in place of the brand and the page heading (which stays for screen readers). -->
+      <span id="bar-title" class="bar-title" aria-hidden="true"></span>
+      <nav class="nav" aria-label="Sections">
+        <ul>
+          <li><a href="#ask" data-view="ask">
+            <svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg><span>Ask <span class="nav-sub">RAG</span></span></a></li>
+          <li><a href="#search" data-view="search">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span>Search</span></a></li>
+          <li><a href="#embedding" data-view="embedding">
+            <svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg><span>Embedding</span>
+            <span id="nav-running" class="nav-pulse" hidden><span class="visually-hidden">(pipeline running)</span></span></a></li>
+          <li><a href="#settings" data-view="settings">
+            <svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span>Settings</span></a></li>
+        </ul>
+      </nav>
+      <!-- Phones: the status list is a popover behind this button. Desktop: always shown at the bottom of the sidebar. -->
+      <button type="button" id="status-button" class="status-button" popovertarget="status-list" aria-label="Status">
+        <svg class="icon" aria-hidden="true"><use href="#i-db"/></svg><span class="status-dot" aria-hidden="true"></span>
+      </button>
+      <div id="status-list" class="status-list" popover="auto" role="group" aria-label="Status">
+        <a id="model-chip" class="status" href="#settings"><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg><span class="status-body"><span class="status-label">Embedding model</span><span class="status-text">model…</span></span></a>
+        <a id="answer-chip" class="status" href="#settings"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg><span class="status-body"><span class="status-label">Answer model</span><span class="status-text">answers…</span></span></a>
+        <a id="key-chip" class="status" href="#settings"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><span class="status-body"><span class="status-label">OpenRouter API key</span><span class="status-text">API key…</span></span></a>
+        <a id="db-chip" class="status" href="#embedding"><svg class="icon" aria-hidden="true"><use href="#i-db"/></svg><span class="status-body"><span class="status-label">Search database</span><span class="status-text">content.db…</span></span></a>
       </div>
+    </aside>
 
-      <div id="drop-zone" class="drop-zone">
-        <p>Drop PDF files here. Each file becomes one book, named after the file.</p>
-        <p id="upload-status" class="muted" role="status"></p>
-      </div>
+    <main class="content">
+      <!-- ============================================================ Embedding -->
+      <section id="view-embedding" class="view" aria-labelledby="embedding-title" hidden>
+        <header class="page-head">
+          <div>
+            <h1 id="embedding-title" tabindex="-1">Embedding</h1>
+            <p class="lede">Add PDFs, then extract → chunk → embed them into <code>content.db</code>.</p>
+          </div>
+          <label class="button primary" for="file-input">
+            <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg> Add PDFs…</label>
+          <input id="file-input" type="file" accept="application/pdf,.pdf" multiple hidden>
+        </header>
 
-      <div class="table-wrap">
-        <table id="books">
-          <thead>
-            <tr>
-              <th scope="col" class="col-check"><input type="checkbox" id="select-all" aria-label="Select all books"></th>
-              <th scope="col">Book</th>
-              <th scope="col" class="num">Pages</th>
-              <th scope="col">Extracted</th>
-              <th scope="col" class="num">Chunks</th>
-              <th scope="col">Embedded</th>
-              <th scope="col">content.db</th>
-              <th scope="col"><span class="visually-hidden">Actions</span></th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-        <p id="empty-books" class="empty" hidden>No books yet: add PDF files above.</p>
-      </div>
-      <p id="orphans" class="note" hidden></p>
-    </section>
+        <div class="stats" id="stats">
+          <div class="stat"><span class="stat-label">Books</span><span class="stat-value" id="stat-books">–</span><span class="stat-sub" id="stat-pages"></span></div>
+          <div class="stat"><span class="stat-label">Chunks</span><span class="stat-value" id="stat-chunks">–</span><span class="stat-sub" id="stat-extracted"></span></div>
+          <div class="stat"><span class="stat-label">Embedded</span><span class="stat-value" id="stat-embedded">–</span>
+            <span class="meter" aria-hidden="true"><span id="stat-meter"></span></span></div>
+          <div class="stat"><span class="stat-label">content.db</span><span class="stat-value" id="stat-db">–</span><span class="stat-sub" id="stat-db-sub"></span></div>
+        </div>
 
-    <section class="card" aria-labelledby="run-title">
-      <div class="card-head">
-        <h2 id="run-title">Run</h2>
-        <progress id="run-progress" aria-label="Pipeline running" hidden></progress>
-      </div>
-      <div class="run-bar">
-        <button type="button" id="run-selected" disabled>Process selected</button>
-        <button type="button" id="run-all" class="primary">Process all &amp; build content.db</button>
-        <button type="button" id="run-stop" class="danger" hidden>Stop</button>
-        <label><input type="checkbox" id="opt-force"> Re-extract unchanged PDFs</label>
-        <label><input type="checkbox" id="opt-no-embed"> Skip embedding</label>
-      </div>
-      <p id="estimate" class="estimate"></p>
-      <p class="muted small">Process selected updates those books' folders (extract → chunk → embed) without touching content.db.
-        Process all also rebuilds content.db from every book. Vectors are cached, so re-runs only pay for new text.</p>
-      <pre id="log" class="log" role="log" aria-label="Pipeline output" tabindex="0"></pre>
-    </section>
+        <section class="card" aria-labelledby="books-title">
+          <div class="card-head">
+            <h2 id="books-title">Books <span id="book-count" class="count"></span></h2>
+            <!-- Narrow layout with several books: the cards are one swipeable row -->
+            <div id="book-pager" class="pager" role="group" aria-label="Browse books" hidden>
+              <button type="button" id="book-prev" aria-label="Previous book"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
+              <span id="book-pos" class="pager-pos" aria-hidden="true"></span>
+              <button type="button" id="book-next" aria-label="Next book"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+              <span id="book-pos-status" class="visually-hidden" role="status"></span>
+            </div>
+          </div>
+          <div id="drop-zone" class="drop-zone">
+            <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
+            <p class="drop-hint">Drop PDF files anywhere on this page. Each file becomes one book, named after the file.</p>
+            <p id="upload-status" class="muted" role="status"></p>
+          </div>
+          <div class="table-wrap" role="region" aria-labelledby="books-title" tabindex="0">
+            <table id="books">
+              <thead>
+                <tr>
+                  <th scope="col" class="col-check"><input type="checkbox" id="select-all" aria-label="Select all books"></th>
+                  <th scope="col">Book</th>
+                  <th scope="col" class="num">Pages</th>
+                  <th scope="col">Extracted</th>
+                  <th scope="col" class="num">Chunks</th>
+                  <th scope="col">Embedded</th>
+                  <th scope="col">content.db</th>
+                  <th scope="col"><span class="visually-hidden">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+            <p id="empty-books" class="empty" hidden>No books yet: add PDF files above.</p>
+          </div>
+          <p id="orphans" class="note" hidden></p>
+        </section>
 
-    <section class="card" aria-labelledby="ask-title">
-      <div class="card-head">
-        <h2 id="ask-title">Ask the books</h2>
-        <span id="ask-meta" class="muted small"></span>
-      </div>
-      <form id="ask-form" class="search-form">
-        <label>Book
-          <select name="book"><option value="">All books</option></select>
-        </label>
-        <label class="grow">Question
-          <textarea name="question" dir="auto" rows="2" required placeholder="اكتب سؤالك عن الكتاب…"></textarea>
-        </label>
-        <button type="submit" class="primary">Ask</button>
-        <button type="button" id="ask-stop" class="danger" hidden>Stop</button>
-      </form>
-      <p class="muted small">Retrieves the best chunks from <code>content.db</code> (same search as below), gives them to the
-        answer model as numbered sources, and the model answers from those sources only, citing them as [1], [2]…
-        Ctrl+Enter sends.</p>
-      <p id="ask-info" class="small" role="status"></p>
-      <div id="answer" class="answer" dir="auto" aria-live="polite" hidden></div>
-      <div id="ask-sources" class="sources"></div>
-    </section>
+        <section class="card" aria-labelledby="run-title">
+          <div class="card-head">
+            <h2 id="run-title">Pipeline</h2>
+            <progress id="run-progress" aria-label="Pipeline running" hidden></progress>
+          </div>
+          <div class="run-bar">
+            <button type="button" id="run-all" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg> Process all &amp; build content.db</button>
+            <button type="button" id="run-selected" disabled>Process selected</button>
+            <button type="button" id="run-stop" class="danger" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg> Stop</button>
+            <!-- .fold: closed behind its summary on phones, always open (no summary) on wide screens -->
+            <details class="fold">
+              <summary>Options</summary>
+              <div class="run-options">
+                <label class="check"><input type="checkbox" id="opt-force"> Re-extract unchanged PDFs</label>
+                <label class="check"><input type="checkbox" id="opt-no-embed"> Skip embedding</label>
+              </div>
+            </details>
+          </div>
+          <p id="estimate" class="estimate"></p>
+          <p class="hint">Process selected updates those books' folders (extract → chunk → embed) without touching content.db.
+            Process all also rebuilds content.db from every book. Vectors are cached, so re-runs only pay for new text.</p>
+          <div class="terminal">
+            <div class="terminal-head"><span>Output</span><button type="button" id="log-clear" class="link small">Clear</button></div>
+            <pre id="log" class="log" role="log" aria-label="Pipeline output" tabindex="0"></pre>
+          </div>
+        </section>
+      </section>
 
-    <section class="card" aria-labelledby="search-title">
-      <div class="card-head">
-        <h2 id="search-title">Try search</h2>
-        <span id="search-meta" class="muted small"></span>
-      </div>
-      <form id="search-form" class="search-form" role="search">
-        <label>Book
-          <select name="book"><option value="">All books</option></select>
-        </label>
-        <label class="grow">Query
-          <input name="query" type="search" dir="auto" required autocomplete="off" placeholder="اكتب سؤالًا أو كلمات من الكتاب…">
-        </label>
-        <label>Mode
-          <select name="mode">
-            <option value="hybrid">Hybrid</option>
-            <option value="semantic">Semantic</option>
-            <option value="keyword">Keyword</option>
-          </select>
-        </label>
-        <label>Results
-          <select name="k">
-            <option>5</option>
-            <option selected>10</option>
-            <option>20</option>
-          </select>
-        </label>
-        <label class="inline" title="Wrap the query the way the model expects (Qwen3 instruction, e5 'query:'). Turn off to compare.">
-          <input type="checkbox" name="use_query_format" checked> Query prefix
-        </label>
-        <button type="submit" class="primary">Search</button>
-      </form>
-      <p class="muted small">Searches <code>content.db</code>: same Arabic normalization as the chunks, the model recorded in
-        the database, vectors compared by cosine, keyword search with FTS5, Hybrid = both merged (RRF).
-        Books processed with “Process selected” appear here after “Process all”.</p>
-      <p id="search-info" class="small" role="status"></p>
-      <div id="search-results" class="results"></div>
-    </section>
-  </main>
+      <!-- ============================================================ Search -->
+      <section id="view-search" class="view" aria-labelledby="search-title" hidden>
+        <header class="page-head">
+          <div>
+            <h1 id="search-title" tabindex="-1">Search</h1>
+            <p class="lede">Find passages in <code>content.db</code> by meaning (embeddings), by exact words, or both.</p>
+          </div>
+          <span id="search-meta" class="pill"></span>
+        </header>
+
+        <form id="search-form" class="card search-card" role="search">
+          <div class="searchbar">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+            <input name="query" type="search" enterkeyhint="search" dir="auto" required autocomplete="off" aria-label="Query"
+                   placeholder="اكتب سؤالًا أو كلمات من الكتاب…">
+            <button type="submit" class="primary"><svg class="icon phone-only" aria-hidden="true"><use href="#i-search"/></svg><span class="btn-text">Search</span></button>
+          </div>
+          <div class="filters">
+            <fieldset class="segmented">
+              <legend class="visually-hidden">Search mode</legend>
+              <label title="Meaning (embeddings) and keywords merged with RRF"><input type="radio" name="mode" value="hybrid" checked><span>Hybrid</span></label>
+              <label title="Embedding search: compares the meaning of the query and the chunks (cosine)"><input type="radio" name="mode" value="semantic"><span>Semantic</span></label>
+              <label title="Normal full-text search (FTS5): matches the words themselves"><input type="radio" name="mode" value="keyword"><span>Keyword</span></label>
+            </fieldset>
+            <details class="fold" id="filter-fold">
+            <summary><span class="visually-hidden">Filters: </span><span id="filter-summary">All books · 10 results</span></summary>
+            <div class="filter-fields">
+            <label class="field">Book
+              <select name="book"><option value="">All books</option></select>
+            </label>
+            <label class="field">Results
+              <select name="k">
+                <option>5</option>
+                <option selected>10</option>
+                <option>20</option>
+              </select>
+            </label>
+            <label class="check" title="Wrap the query the way the model expects (Qwen3 instruction, e5 'query:'). Turn off to compare.">
+              <input type="checkbox" name="use_query_format" checked> Query prefix
+            </label>
+            </div>
+            </details>
+          </div>
+          <p id="mode-help" class="hint"></p>
+        </form>
+
+        <p id="search-info" class="info" role="status"></p>
+        <div id="search-results" class="results"></div>
+        <p class="hint">Same Arabic normalization as the chunks, the model recorded in the database, vectors compared by cosine,
+          keyword search with FTS5. Books processed with “Process selected” appear here after “Process all”.</p>
+      </section>
+
+      <!-- ============================================================ Ask (RAG) -->
+      <section id="view-ask" class="view" aria-labelledby="ask-title">
+        <header class="page-head">
+          <div>
+            <h1 id="ask-title" tabindex="-1">Ask the books</h1>
+            <p class="lede">Retrieve the best passages, hand them to the answer model, get an answer that cites them.</p>
+          </div>
+          <a id="ask-meta" class="pill" href="#settings"></a>
+        </header>
+
+        <form id="ask-form" class="card composer">
+          <textarea name="question" dir="auto" rows="3" required aria-label="Question" placeholder="اكتب سؤالك عن الكتاب…"></textarea>
+          <div class="composer-bar">
+            <label class="field inline-field"><span class="field-name">Book</span>
+              <select name="book"><option value="">All books</option></select>
+            </label>
+            <span class="hint kbd-hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> to send</span>
+            <button type="button" id="ask-stop" class="danger" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg> Stop</button>
+            <button type="submit" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg> <span class="btn-text">Ask</span></button>
+          </div>
+        </form>
+
+        <p id="ask-info" class="info" role="status"></p>
+
+        <div class="ask-grid">
+          <div class="ask-main">
+            <!-- Phones: the question moves up here when sent; tapping it puts it back in the box. -->
+            <button type="button" id="ask-question" class="question" title="Edit this question" hidden><span dir="auto"></span></button>
+            <ol id="ask-empty" class="steps">
+              <li><strong>Retrieve</strong><span>Hybrid search over content.db finds the best chunks.</span></li>
+              <li><strong>Augment</strong><span>Those chunks go into the prompt as numbered sources.</span></li>
+              <li><strong>Generate</strong><span>The model answers from those sources only, citing [1], [2]…</span></li>
+            </ol>
+            <article id="answer" class="answer" dir="auto" aria-live="polite" hidden></article>
+          </div>
+          <aside id="ask-sources" class="sources" aria-label="Sources"></aside>
+        </div>
+      </section>
+
+      <!-- ============================================================ Settings -->
+      <section id="view-settings" class="view" aria-labelledby="settings-title" hidden>
+        <header class="page-head">
+          <div>
+            <h1 id="settings-title" tabindex="-1">Settings</h1>
+            <p class="lede">Saved to <code>config.json</code>; the API key goes to <code>.env</code> (git-ignored).</p>
+          </div>
+        </header>
+
+        <div class="settings-layout">
+          <nav class="settings-nav" aria-label="Settings sections">
+            <a href="#set-appearance">Appearance</a>
+            <a href="#set-model">Embedding model</a>
+            <a href="#set-api">OpenRouter API</a>
+            <a href="#set-answers">Answers (RAG)</a>
+            <a href="#set-chunking">Chunking</a>
+            <a href="#set-extraction">Extraction</a>
+          </nav>
+
+          <form id="settings-form" class="settings-form">
+            <section class="card" id="set-appearance" aria-labelledby="set-appearance-h">
+              <h2 id="set-appearance-h">Appearance</h2>
+              <p class="hint">Stored in this browser only; applied right away.</p>
+              <fieldset class="segmented theme-choice" id="theme-choice">
+                <legend class="visually-hidden">Color scheme</legend>
+                <label><input type="radio" name="theme" value="light dark"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg><span>System <span id="theme-system" class="muted"></span></span></label>
+                <label><input type="radio" name="theme" value="light"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg><span>Light</span></label>
+                <label><input type="radio" name="theme" value="dark"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg><span>Dark</span></label>
+              </fieldset>
+            </section>
+
+            <section class="card" id="set-model" aria-labelledby="set-model-h">
+              <h2 id="set-model-h">Embedding model <span class="muted">· Arabic shortlist</span></h2>
+              <p class="hint">Prices per 1M input tokens from OpenRouter. The estimate is for embedding every chunk of your
+                current books once (~3 characters per token). Switching models re-embeds every book; vectors of the other
+                models stay cached, so switching back is free.</p>
+              <div id="model-cards" class="model-cards" role="radiogroup" aria-label="Embedding model"></div>
+              <p id="models-error" class="hint"></p>
+              <div class="row">
+                <label class="field">Dimensions (vector length stored)
+                  <select name="dimensions" required></select>
+                </label>
+                <label class="field">Batch size <input name="batch_size" type="number" inputmode="numeric" min="1" max="512" required></label>
+              </div>
+              <label class="field" id="instruction-field">Query instruction (prefixed to search queries only)
+                <input name="query_instruction" spellcheck="false" autocapitalize="none">
+              </label>
+              <label class="check"><input type="checkbox" name="strip_diacritics"> Remove Arabic diacritics before embedding</label>
+              <p class="hint">Harakat, shadda, tanween, sukun… are removed from chunks and queries before they are sent to
+                the model. Changing this re-embeds every book (both versions stay cached). Keyword search always ignores diacritics.</p>
+            </section>
+
+            <section class="card" id="set-api" aria-labelledby="set-api-h">
+              <h2 id="set-api-h">OpenRouter API</h2>
+              <label class="field">API key
+                <input type="password" name="api_key" autocomplete="off" placeholder="sk-or-… (leave empty to keep the saved key)">
+              </label>
+              <div class="key-row">
+                <p id="key-source" class="hint"></p>
+                <button type="button" id="clear-key" class="link danger small">Remove saved key</button>
+              </div>
+              <div class="row">
+                <label class="field">Provider (optional, pins one host)
+                  <input name="provider" spellcheck="false" autocapitalize="none" placeholder="e.g. nebius, deepinfra">
+                </label>
+                <label class="field">API base URL <input name="base_url" type="url" required spellcheck="false" autocapitalize="none"></label>
+              </div>
+            </section>
+
+            <section class="card" id="set-answers" aria-labelledby="set-answers-h">
+              <h2 id="set-answers-h">Answers <span class="muted">· RAG</span></h2>
+              <label class="field">Answer model (any OpenRouter chat model)
+                <input name="answer_model" list="answer-models" required spellcheck="false" autocapitalize="none">
+                <datalist id="answer-models"></datalist>
+              </label>
+              <p id="answer-price" class="hint"></p>
+              <div class="row">
+                <label class="field">Retrieval
+                  <select name="answer_mode">
+                    <option value="hybrid">Hybrid</option>
+                    <option value="semantic">Semantic</option>
+                    <option value="keyword">Keyword</option>
+                  </select>
+                </label>
+                <label class="field">Chunks retrieved <input name="answer_k" type="number" inputmode="numeric" min="1" max="50" required></label>
+                <label class="field">Max context chars <input name="answer_max_context_chars" type="number" inputmode="numeric" min="1000" max="400000" step="1000" required></label>
+              </div>
+              <div class="row">
+                <label class="field">Reasoning
+                  <select name="answer_reasoning">
+                    <option value="off">off (fastest)</option>
+                    <option value="low">low</option>
+                    <option value="medium">medium</option>
+                    <option value="high">high</option>
+                  </select>
+                </label>
+                <label class="field">Temperature <input name="answer_temperature" type="number" inputmode="decimal" min="0" max="2" step="0.1" required></label>
+                <label class="field">Max answer tokens <input name="answer_max_tokens" type="number" inputmode="numeric" min="64" max="64000" required></label>
+              </div>
+              <p class="hint">Reasoning lets the model think before answering: better on hard questions, slower, and its
+                thinking tokens count toward the max answer tokens.</p>
+            </section>
+
+            <section class="card" id="set-chunking" aria-labelledby="set-chunking-h">
+              <h2 id="set-chunking-h">Chunking</h2>
+              <div class="row">
+                <label class="field">Target chars <input name="target_chars" type="number" inputmode="numeric" min="200" max="20000" required></label>
+                <label class="field">Max chars <input name="max_chars" type="number" inputmode="numeric" min="200" max="20000" required></label>
+                <label class="field">Overlap chars <input name="overlap_chars" type="number" inputmode="numeric" min="0" max="19999" required></label>
+              </div>
+            </section>
+
+            <section class="card" id="set-extraction" aria-labelledby="set-extraction-h">
+              <h2 id="set-extraction-h">Extraction <span class="muted">· Dark Line</span></h2>
+              <div class="row">
+                <label class="field">OCR
+                  <select name="ocr">
+                    <option value="auto">auto (pages without text)</option>
+                    <option value="off">off</option>
+                    <option value="force">force (every page)</option>
+                  </select>
+                </label>
+                <label class="field">OCR language <input name="lang" placeholder="automatic, or e.g. ar" spellcheck="false" autocapitalize="none"></label>
+              </div>
+            </section>
+
+            <div class="save-bar">
+              <p id="settings-status" class="save-status" role="status"></p>
+              <button type="button" id="settings-revert" disabled>Revert</button>
+              <button type="submit" class="primary" id="settings-save" disabled>Save changes</button>
+            </div>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
 
   <!-- Confirmation -->
   <dialog id="confirm-dialog" aria-labelledby="confirm-title">
-    <h1 id="confirm-title">Are you sure?</h1>
+    <h2 id="confirm-title">Are you sure?</h2>
     <p id="confirm-text"></p>
     <form method="dialog" class="dialog-actions">
       <button value="cancel" autofocus>Cancel</button>
@@ -144,113 +394,25 @@
     </form>
   </dialog>
 
-  <!-- Settings -->
-  <dialog id="settings-dialog" aria-labelledby="settings-title" class="wide">
-    <h1 id="settings-title">Settings</h1>
-    <form id="settings-form" method="dialog">
-      <fieldset>
-        <legend>Embedding model (Arabic shortlist)</legend>
-        <p class="muted small">Prices per 1 million input tokens from OpenRouter. The estimate is for embedding every chunk of
-          your current books once (rough: ~3 characters per token). Switching models re-embeds every book; vectors of
-          the other models stay cached, so switching back is free.</p>
-        <div id="model-cards" class="model-cards" role="radiogroup" aria-label="Embedding model"></div>
-        <p id="models-error" class="muted small"></p>
-        <div class="row">
-          <label>Dimensions (vector length stored)
-            <select name="dimensions" required></select>
-          </label>
-          <label>Batch size <input name="batch_size" type="number" min="1" max="512" required></label>
-        </div>
-        <label id="instruction-field">Query instruction (prefixed to search queries only)
-          <input name="query_instruction" spellcheck="false">
-        </label>
-        <label><input type="checkbox" name="strip_diacritics"> Remove Arabic diacritics before embedding</label>
-        <p class="muted small">Harakat, shadda, tanween, sukun… are removed from chunks and queries before they are
-          sent to the model. Changing this re-embeds every book (both versions stay cached). Keyword search always
-          ignores diacritics.</p>
-      </fieldset>
-      <fieldset>
-        <legend>Embeddings API (OpenRouter)</legend>
-        <label>API key
-          <input type="password" name="api_key" autocomplete="off" placeholder="sk-or-… (leave empty to keep the saved key)">
-        </label>
-        <p id="key-source" class="muted small"></p>
-        <label>Provider (optional, pins one host)
-          <input name="provider" spellcheck="false" placeholder="e.g. nebius, deepinfra">
-        </label>
-        <label>API base URL <input name="base_url" type="url" required spellcheck="false"></label>
-      </fieldset>
-      <fieldset>
-        <legend>Answers (Ask the books)</legend>
-        <label>Answer model (any OpenRouter chat model)
-          <input name="answer_model" list="answer-models" required spellcheck="false">
-          <datalist id="answer-models"></datalist>
-        </label>
-        <p id="answer-price" class="muted small"></p>
-        <div class="row">
-          <label>Retrieval
-            <select name="answer_mode">
-              <option value="hybrid">Hybrid</option>
-              <option value="semantic">Semantic</option>
-              <option value="keyword">Keyword</option>
-            </select>
-          </label>
-          <label>Chunks retrieved <input name="answer_k" type="number" min="1" max="50" required></label>
-          <label>Max context chars <input name="answer_max_context_chars" type="number" min="1000" max="400000" step="1000" required></label>
-        </div>
-        <div class="row">
-          <label>Reasoning
-            <select name="answer_reasoning">
-              <option value="off">off (fastest)</option>
-              <option value="low">low</option>
-              <option value="medium">medium</option>
-              <option value="high">high</option>
-            </select>
-          </label>
-          <label>Temperature <input name="answer_temperature" type="number" min="0" max="2" step="0.1" required></label>
-          <label>Max answer tokens <input name="answer_max_tokens" type="number" min="64" max="64000" required></label>
-        </div>
-        <p class="muted small">Reasoning lets the model think before answering: better on hard questions, slower,
-          and its thinking tokens count toward the max answer tokens.</p>
-      </fieldset>
-      <fieldset>
-        <legend>Chunking</legend>
-        <div class="row">
-          <label>Target chars <input name="target_chars" type="number" min="200" max="20000" required></label>
-          <label>Max chars <input name="max_chars" type="number" min="200" max="20000" required></label>
-          <label>Overlap chars <input name="overlap_chars" type="number" min="0" max="19999" required></label>
-        </div>
-      </fieldset>
-      <fieldset>
-        <legend>Extraction (Dark Line)</legend>
-        <div class="row">
-          <label>OCR
-            <select name="ocr">
-              <option value="auto">auto (pages without text)</option>
-              <option value="off">off</option>
-              <option value="force">force (every page)</option>
-            </select>
-          </label>
-          <label>OCR language <input name="lang" placeholder="automatic, or e.g. ar" spellcheck="false"></label>
-        </div>
-      </fieldset>
-      <p id="settings-error" class="error" role="alert"></p>
-      <div class="dialog-actions">
-        <button type="button" id="clear-key" class="danger">Remove saved key</button>
-        <button value="cancel" formnovalidate>Cancel</button>
-        <button type="submit" value="save" class="primary">Save</button>
-      </div>
-    </form>
+  <!-- Phones: a cited source, opened as a bottom sheet so the answer keeps its place -->
+  <dialog id="source-sheet" class="sheet" aria-labelledby="sheet-title" closedby="any">
+    <div class="sheet-head">
+      <h2 id="sheet-title"></h2>
+      <form method="dialog"><button autofocus>Close</button></form>
+    </div>
+    <div id="sheet-body" class="sheet-body" tabindex="0" role="region" aria-labelledby="sheet-title"></div>
+    <button type="button" id="sheet-open" class="primary">View page</button>
   </dialog>
 
   <!-- Book viewer -->
   <dialog id="viewer" aria-labelledby="viewer-title" class="viewer" closedby="any">
     <div class="viewer-head">
-      <h1 id="viewer-title" dir="auto"></h1>
+      <h2 id="viewer-title" dir="auto"></h2>
       <div class="tabs" role="tablist" aria-label="Extracted content">
         <button type="button" role="tab" id="tab-pages" aria-selected="true" aria-controls="viewer-list">Pages</button>
         <button type="button" role="tab" id="tab-chunks" aria-selected="false" aria-controls="viewer-list">Chunks</button>
       </div>
+      <a id="viewer-open-pdf" class="button open-pdf" target="_blank" rel="noopener">Open PDF</a>
       <form method="dialog"><button aria-label="Close viewer">Close</button></form>
     </div>
     <div class="viewer-body">
