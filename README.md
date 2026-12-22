@@ -53,11 +53,10 @@ opens the PDF in the browser's own viewer.
 - **Ask (RAG)**: ask a question; the answer model replies from the retrieved chunks only. The answer
   streams in, with clickable citations [n] that open the source passage in the Sources column
   (and "Show in PDF"). The status line shows tokens, cost and timings. Ctrl+Enter sends.
-- **Settings**: embedding model from the Arabic shortlist (live OpenRouter price per 1M tokens and
-  the estimated cost for your books on every card), the vector size it allows, API key, provider,
-  query instruction, answer model and retrieval, chunk sizes, OCR. **Save changes** writes
-  `config.json` (and the key to `.env`, git-ignored); **Revert** undoes unsaved edits. Unsaved
-  edits stay while you switch tabs. **Appearance** (System / Light / Dark) is saved in the browser.
+- **Settings**: chunk sizes and OCR. **Save changes** writes them to `config.json`; **Revert** undoes
+  unsaved edits. Unsaved edits stay while you switch tabs. **Appearance** (System / Light / Dark) is
+  saved in the browser. Models, retrieval settings and the API key are not in the UI: see
+  [Settings and API key](#settings-configjson-and-api-key).
 
 ## Embedding models (`pipeline/models.py`)
 
@@ -72,7 +71,8 @@ opens the PDF in the browser's own viewer.
 | `google/gemini-embedding-2` | $0.20 | 768 / 1536 / 3072 (default 768) | Google's newest; `task: search result \| query:` / `title: none \| text:` prefixes (no `input_type`) |
 | `google/gemini-embedding-001` | $0.15 | 768 / 1536 / 3072 (default 768) | Sends `input_type`; vectors re-normalized |
 
-\*Fetched live from OpenRouter's public catalog in the UI; the table shows the 2026-12-21 prices.
+\*2026-12-21 prices; cost estimates use live prices from OpenRouter's public catalog.
+To switch, set `embed.model` and `embed.dimensions` in `config.json`, then run Process all.
 `content.db` records the exact `query_format` and `document_format` used, so a search wraps
 queries the same way.
 
@@ -117,8 +117,12 @@ The server listens on 127.0.0.1 only.
 | `answer.temperature` / `max_tokens` | 0.2 / 2000 | Generation settings |
 | `answer.reasoning` | `off` | `low`/`medium`/`high`: the model thinks before answering (slower; thinking counts toward `max_tokens`) |
 
-The key is read from the `OPENROUTER_API_KEY` environment variable, else from `.env`
-(`OPENROUTER_API_KEY=sk-or-...`), which the web UI writes.
+The web UI can change only `extract` and `chunk`. The `embed` and `answer` sections are edited in
+`config.json` on the server and apply from the next request or run, without a restart.
+
+The key is read from the `OPENROUTER_API_KEY` environment variable, else from a git-ignored `.env`
+file (`OPENROUTER_API_KEY=sk-or-...`). The app never writes it and never sends it to the browser,
+which only sees whether a key is set. The server has no login: do not expose its port as it is.
 
 ## What each step does
 

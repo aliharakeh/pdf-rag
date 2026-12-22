@@ -63,9 +63,9 @@
         <svg class="icon" aria-hidden="true"><use href="#i-db"/></svg><span class="status-dot" aria-hidden="true"></span>
       </button>
       <div id="status-list" class="status-list" popover="auto" role="group" aria-label="Status">
-        <a id="model-chip" class="status" href="#settings"><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg><span class="status-body"><span class="status-label">Embedding model</span><span class="status-text">model…</span></span></a>
-        <a id="answer-chip" class="status" href="#settings"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg><span class="status-body"><span class="status-label">Answer model</span><span class="status-text">answers…</span></span></a>
-        <a id="key-chip" class="status" href="#settings"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><span class="status-body"><span class="status-label">OpenRouter API key</span><span class="status-text">API key…</span></span></a>
+        <div id="model-chip" class="status"><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg><span class="status-body"><span class="status-label">Embedding model</span><span class="status-text">model…</span></span></div>
+        <div id="answer-chip" class="status"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg><span class="status-body"><span class="status-label">Answer model</span><span class="status-text">answers…</span></span></div>
+        <div id="key-chip" class="status"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><span class="status-body"><span class="status-label">OpenRouter API key</span><span class="status-text">API key…</span></span></div>
         <a id="db-chip" class="status" href="#embedding"><svg class="icon" aria-hidden="true"><use href="#i-db"/></svg><span class="status-body"><span class="status-label">Search database</span><span class="status-text">content.db…</span></span></a>
       </div>
     </aside>
@@ -215,7 +215,7 @@
             <h1 id="ask-title" tabindex="-1">Ask the books</h1>
             <p class="lede">Retrieve the best passages, hand them to the answer model, get an answer that cites them.</p>
           </div>
-          <a id="ask-meta" class="pill" href="#settings"></a>
+          <span id="ask-meta" class="pill"></span>
         </header>
 
         <form id="ask-form" class="card composer">
@@ -252,16 +252,13 @@
         <header class="page-head">
           <div>
             <h1 id="settings-title" tabindex="-1">Settings</h1>
-            <p class="lede">Saved to <code>config.json</code>; the API key goes to <code>.env</code> (git-ignored).</p>
+            <p class="lede">Models and the API key are set on the server.</p>
           </div>
         </header>
 
         <div class="settings-layout">
           <nav class="settings-nav" aria-label="Settings sections">
             <a href="#set-appearance">Appearance</a>
-            <a href="#set-model">Embedding model</a>
-            <a href="#set-api">OpenRouter API</a>
-            <a href="#set-answers">Answers (RAG)</a>
             <a href="#set-chunking">Chunking</a>
             <a href="#set-extraction">Extraction</a>
           </nav>
@@ -276,78 +273,6 @@
                 <label><input type="radio" name="theme" value="light"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg><span>Light</span></label>
                 <label><input type="radio" name="theme" value="dark"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg><span>Dark</span></label>
               </fieldset>
-            </section>
-
-            <section class="card" id="set-model" aria-labelledby="set-model-h">
-              <h2 id="set-model-h">Embedding model <span class="muted">· Arabic shortlist</span></h2>
-              <p class="hint">Prices per 1M input tokens from OpenRouter. The estimate is for embedding every chunk of your
-                current books once (~3 characters per token). Switching models re-embeds every book; vectors of the other
-                models stay cached, so switching back is free.</p>
-              <div id="model-cards" class="model-cards" role="radiogroup" aria-label="Embedding model"></div>
-              <p id="models-error" class="hint"></p>
-              <div class="row">
-                <label class="field">Dimensions (vector length stored)
-                  <select name="dimensions" required></select>
-                </label>
-                <label class="field">Batch size <input name="batch_size" type="number" inputmode="numeric" min="1" max="512" required></label>
-              </div>
-              <label class="field" id="instruction-field">Query instruction (prefixed to search queries only)
-                <input name="query_instruction" spellcheck="false" autocapitalize="none">
-              </label>
-              <label class="check"><input type="checkbox" name="strip_diacritics"> Remove Arabic diacritics before embedding</label>
-              <p class="hint">Harakat, shadda, tanween, sukun… are removed from chunks and queries before they are sent to
-                the model. Changing this re-embeds every book (both versions stay cached). Keyword search always ignores diacritics.</p>
-            </section>
-
-            <section class="card" id="set-api" aria-labelledby="set-api-h">
-              <h2 id="set-api-h">OpenRouter API</h2>
-              <label class="field">API key
-                <input type="password" name="api_key" autocomplete="off" placeholder="sk-or-… (leave empty to keep the saved key)">
-              </label>
-              <div class="key-row">
-                <p id="key-source" class="hint"></p>
-                <button type="button" id="clear-key" class="link danger small">Remove saved key</button>
-              </div>
-              <div class="row">
-                <label class="field">Provider (optional, pins one host)
-                  <input name="provider" spellcheck="false" autocapitalize="none" placeholder="e.g. nebius, deepinfra">
-                </label>
-                <label class="field">API base URL <input name="base_url" type="url" required spellcheck="false" autocapitalize="none"></label>
-              </div>
-            </section>
-
-            <section class="card" id="set-answers" aria-labelledby="set-answers-h">
-              <h2 id="set-answers-h">Answers <span class="muted">· RAG</span></h2>
-              <label class="field">Answer model (any OpenRouter chat model)
-                <input name="answer_model" list="answer-models" required spellcheck="false" autocapitalize="none">
-                <datalist id="answer-models"></datalist>
-              </label>
-              <p id="answer-price" class="hint"></p>
-              <div class="row">
-                <label class="field">Retrieval
-                  <select name="answer_mode">
-                    <option value="hybrid">Hybrid</option>
-                    <option value="semantic">Semantic</option>
-                    <option value="keyword">Keyword</option>
-                  </select>
-                </label>
-                <label class="field">Chunks retrieved <input name="answer_k" type="number" inputmode="numeric" min="1" max="50" required></label>
-                <label class="field">Max context chars <input name="answer_max_context_chars" type="number" inputmode="numeric" min="1000" max="400000" step="1000" required></label>
-              </div>
-              <div class="row">
-                <label class="field">Reasoning
-                  <select name="answer_reasoning">
-                    <option value="off">off (fastest)</option>
-                    <option value="low">low</option>
-                    <option value="medium">medium</option>
-                    <option value="high">high</option>
-                  </select>
-                </label>
-                <label class="field">Temperature <input name="answer_temperature" type="number" inputmode="decimal" min="0" max="2" step="0.1" required></label>
-                <label class="field">Max answer tokens <input name="answer_max_tokens" type="number" inputmode="numeric" min="64" max="64000" required></label>
-              </div>
-              <p class="hint">Reasoning lets the model think before answering: better on hard questions, slower, and its
-                thinking tokens count toward the max answer tokens.</p>
             </section>
 
             <section class="card" id="set-chunking" aria-labelledby="set-chunking-h">

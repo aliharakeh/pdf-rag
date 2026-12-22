@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .apikey import env_without_key
 from .books import Book, sha256_of
 
 # Dark Line writes "<!-- page 3 -->", or "<!-- page 3: no text (...) -->" for a page without text.
@@ -41,7 +42,8 @@ def darkline_path() -> str:
 
 
 def darkline_version(darkline: str) -> str:
-    out = subprocess.run([darkline, "--version"], capture_output=True, text=True, encoding="utf-8")
+    out = subprocess.run([darkline, "--version"], capture_output=True, text=True, encoding="utf-8",
+                         env=env_without_key())
     return out.stdout.strip()
 
 
@@ -86,7 +88,8 @@ def extract_book(book: Book, settings: ExtractSettings, darkline: str, version: 
         cmd += ["--lang", settings.lang]
     cmd.append(str(book.pdf))
 
-    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                         env=env_without_key())
     if result.returncode != 0:
         raise RuntimeError(f"darkline export failed ({result.returncode}): {result.stderr.strip()}")
 

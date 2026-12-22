@@ -20,15 +20,10 @@ from pathlib import Path
 from typing import Iterator
 
 from . import search
+from .apikey import redact
 
 DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1214"
-MODEL_SUGGESTIONS = [
-    ("deepseek/deepseek-v4.1-flash-1214", "DeepSeek V4.1 Flash (Dec 14), pinned"),
-    ("~deepseek/deepseek-flash-latest", "always the newest DeepSeek Flash"),
-    ("~deepseek/deepseek-pro-latest", "DeepSeek Pro, stronger, ~20x the price"),
-]
 REASONING = ("off", "low", "medium", "high")
-CATALOG_URL = "https://openrouter.ai/api/v1/models"
 
 SYSTEM_PROMPT = """You answer questions about the user's books. You are given numbered sources: passages \
 retrieved from those books for this question. Answer from them.
@@ -131,16 +126,16 @@ def _open(settings: AnswerSettings, api_key: str, body: dict):
     request = urllib.request.Request(
         settings.base_url + "/chat/completions",
         data=json.dumps(body).encode("utf-8"),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
-                 "Accept": "text/event-stream"},
+        headers={"Content-Type": "application/json", "Accept": "text/event-stream"},
         method="POST",
     )
+    request.add_unredirected_header("Authorization", f"Bearer {api_key}")  # never follows a redirect
     delay = 2.0
     for attempt in range(4):
         try:
             return urllib.request.urlopen(request, timeout=180)
         except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", "replace")[:500]
+            detail = redact(e.read().decode("utf-8", "replace"), api_key)[:500]
             if e.code in (408, 429, 500, 502, 503, 504) and attempt < 3:
                 time.sleep(delay)
                 delay *= 2
@@ -174,7 +169,8 @@ def generate(settings: AnswerSettings, api_key: str, messages: list[dict]) -> It
             event = json.loads(data)
             if event.get("error"):
                 err = event["error"]
-                raise AnswerError(f"the chat API failed mid-answer: {err.get('message', err) if isinstance(err, dict) else err}")
+                message = str(err.get('message', err) if isinstance(err, dict) else err)
+                raise AnswerError(f"the chat API failed mid-answer: {redact(message, api_key)}")
             model = event.get("model") or model
             usage = event.get("usage") or usage
             for choice in event.get("choices") or []:
@@ -202,7 +198,7 @@ def ask(db_path: Path, question: str, book: str | None, settings: AnswerSettings
         api_key: str | None, query_format: str | None) -> Iterator[dict]:
     """Events: "retrieval" (sources), "delta"*, "done". Retrieval errors raise before the first event."""
     if not api_key:
-        raise ValueError("no API key: answering needs an OpenRouter key (Settings)")
+        raise ValueError("no API key: set OPENROUTER_API_KEY on the server")
     t = time.perf_counter()
     found = retrieve(db_path, question, book, settings, api_key, query_format)
     sources = select_sources(found["results"], settings.max_context_chars)
@@ -217,30 +213,3 @@ def ask(db_path: Path, question: str, book: str | None, settings: AnswerSettings
         yield {"type": "done", "model": None, "no_sources": True}
         return
     yield from generate(settings, api_key, build_messages(question, sources))
-
-
-# ---------------------------------------------------------------- model price (for the settings)
-
-_catalog: dict = {"at": 0.0, "data": None, "error": None}
-
-
-def model_info(model_id: str) -> dict:
-    """Live OpenRouter price and context for a chat model; cached for an hour."""
-    age = time.time() - _catalog["at"]
-    if _catalog["data"] is None or age > 3600:
-        if _catalog["error"] is None or age > 300:
-            try:
-                with urllib.request.urlopen(CATALOG_URL, timeout=15) as response:
-                    rows = json.loads(response.read().decode("utf-8"))["data"]
-                _catalog.update(at=time.time(), error=None, data={
-                    m["id"]: {"name": m.get("name"), "context_tokens": m.get("context_length"),
-                              "input_usd_per_m": float(m["pricing"]["prompt"]) * 1e6,
-                              "output_usd_per_m": float(m["pricing"]["completion"]) * 1e6}
-                    for m in rows if m.get("pricing")})
-            except (OSError, ValueError, KeyError) as e:
-                _catalog.update(at=time.time(), error=str(e))
-    data = _catalog["data"] or {}
-    info = data.get(model_id)
-    return {"id": model_id, "found": info is not None, **(info or {}),
-            "error": None if data else _catalog["error"],
-            "suggestions": [{"id": i, "note": n} for i, n in MODEL_SUGGESTIONS]}

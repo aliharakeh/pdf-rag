@@ -129,13 +129,17 @@ def main() -> int:
     # 3. embed
     price_note = f", ${price:g} per 1M tokens" if price is not None else ""
     print(f"\n[3/4] Embed  ({embed_settings.model}, {embed_settings.dimensions} dimensions{price_note})")
-    api_key = get_api_key()
+    try:
+        api_key = get_api_key()
+    except ValueError as e:
+        print(f"Settings error: {e}", file=sys.stderr)
+        return 2
     if args.no_embed or not api_key:
         if args.no_embed:
             print("  no API calls (--no-embed): using cached vectors only")
         else:
-            print("  no API key: using cached vectors only. Set the key in the web UI (Settings)"
-                  " or put OPENROUTER_API_KEY=... in .env")
+            print("  no API key: using cached vectors only. Set the OPENROUTER_API_KEY"
+                  " environment variable or put it in .env")
         for row, (book, _) in zip(rows, extracted):
             row.vectors = cached_vectors(book, row.chunks, embed_settings)
             print(f"  {book.id}: {len(row.vectors)}/{len(row.chunks)} chunks have cached vectors")

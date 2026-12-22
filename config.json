@@ -14,6 +14,16 @@
     "dimensions": 1024,
     "batch_size": 64,
     "provider": null,
-    "query_instruction": "Given a question, retrieve passages from the book that answer it"
+    "query_instruction": "Given a question, retrieve passages from the book that answer it",
+    "strip_diacritics": true
+  },
+  "answer": {
+    "model": "deepseek/deepseek-v4.1-flash-1214",
+    "mode": "hybrid",
+    "k": 8,
+    "max_context_chars": 16000,
+    "temperature": 0.2,
+    "max_tokens": 2000,
+    "reasoning": "off"
   }
 }

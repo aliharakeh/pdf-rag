@@ -1,4 +1,7 @@
-"""The embeddings API key: OPENROUTER_API_KEY from the environment, else .env (git-ignored)."""
+"""The OpenRouter API key: OPENROUTER_API_KEY from the environment, else .env (git-ignored).
+
+Read-only: nothing in the app writes the key, and the web UI only learns whether one is set.
+"""
 
 from __future__ import annotations
 
@@ -24,23 +27,25 @@ def _read_env_file() -> dict[str, str]:
 
 
 def get_api_key() -> str | None:
-    return os.environ.get(KEY_NAME) or _read_env_file().get(KEY_NAME) or None
+    key = (os.environ.get(KEY_NAME) or _read_env_file().get(KEY_NAME) or "").strip()
+    if any(not "!" <= c <= "~" for c in key):
+        # http.client would quote the whole Authorization header in its error message.
+        raise ValueError(f"{KEY_NAME} is malformed: it contains spaces, line breaks or non-ASCII characters")
+    return key or None
 
 
-def key_source() -> str | None:
-    """Where the key comes from: 'environment', '.env' or None."""
-    if os.environ.get(KEY_NAME):
-        return "environment"
-    if _read_env_file().get(KEY_NAME):
-        return ".env"
-    return None
+def has_api_key() -> bool:
+    try:
+        return get_api_key() is not None
+    except ValueError:
+        return False
 
 
-def save_api_key(key: str | None) -> None:
-    """Write (or with None/empty, remove) the key in .env, keeping other lines."""
-    values = _read_env_file()
-    if key:
-        values[KEY_NAME] = key.strip()
-    else:
-        values.pop(KEY_NAME, None)
-    ENV_PATH.write_text("".join(f"{k}={v}\n" for k, v in values.items()), encoding="utf-8")
+def redact(text: str, key: str) -> str:
+    """Error text from the API, safe to show or log."""
+    return text.replace(key, "[API key]")
+
+
+def env_without_key() -> dict[str, str]:
+    """The environment for child programs that have no use for the key."""
+    return {k: v for k, v in os.environ.items() if k.upper() != KEY_NAME}

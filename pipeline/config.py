@@ -1,4 +1,8 @@
-"""Pipeline settings, stored in config.json (edited by hand or from the web UI)."""
+"""Pipeline settings, stored in config.json.
+
+The web UI may change only the UI_SECTIONS. Models, endpoints and everything else about API usage
+is edited by hand in the file: the API key is sent to embed.base_url, so a browser must never set it.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +11,7 @@ import json
 from pathlib import Path
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.json"
+UI_SECTIONS = ("extract", "chunk")
 
 DEFAULTS: dict = {
     "extract": {"ocr": "auto", "lang": None},
@@ -100,15 +105,25 @@ def validate(cfg: dict) -> dict:
     return cfg
 
 
-def load_config(path: Path = CONFIG_PATH) -> dict:
+def _read(path: Path) -> dict:
     try:
-        stored = json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        stored = {}
-    return validate(_merge(DEFAULTS, stored))
+        return {}
 
 
-def save_config(cfg: dict, path: Path = CONFIG_PATH) -> dict:
-    cfg = validate(_merge(DEFAULTS, cfg))
-    path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return cfg
+def load_config(path: Path = CONFIG_PATH) -> dict:
+    return validate(_merge(DEFAULTS, _read(path)))
+
+
+def save_ui_config(changes: dict, path: Path = CONFIG_PATH) -> None:
+    """Save the sections the web UI may edit; the rest of config.json is kept as it is."""
+    if not isinstance(changes, dict) or not all(isinstance(v, dict) for v in changes.values()):
+        raise ValueError("settings must be an object of sections")
+    refused = sorted(set(changes) - set(UI_SECTIONS))
+    if refused:
+        raise ValueError(f"only editable in config.json on the server: {', '.join(refused)}")
+    stored = _read(path)
+    merged = validate(_merge(_merge(DEFAULTS, stored), changes))
+    stored.update({name: merged[name] for name in changes})
+    path.write_text(json.dumps(stored, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

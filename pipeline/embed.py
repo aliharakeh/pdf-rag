@@ -22,6 +22,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Callable
 
+from .apikey import redact
 from .books import Book
 
 
@@ -156,9 +157,10 @@ def _post(settings: EmbedSettings, api_key: str, body: dict, count: int) -> tupl
     request = urllib.request.Request(
         settings.base_url + "/embeddings",
         data=json.dumps(body).encode("utf-8"),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        headers={"Content-Type": "application/json"},
         method="POST",
     )
+    request.add_unredirected_header("Authorization", f"Bearer {api_key}")  # never follows a redirect
     delay = 2.0
     for attempt in range(5):
         try:
@@ -166,7 +168,7 @@ def _post(settings: EmbedSettings, api_key: str, body: dict, count: int) -> tupl
                 payload = json.loads(response.read().decode("utf-8"))
             break
         except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", "replace")[:500]
+            detail = redact(e.read().decode("utf-8", "replace"), api_key)[:500]
             if e.code in (408, 429, 500, 502, 503, 504) and attempt < 4:
                 time.sleep(delay)
                 delay *= 2
@@ -180,7 +182,7 @@ def _post(settings: EmbedSettings, api_key: str, body: dict, count: int) -> tupl
             raise EmbedError(f"cannot reach the embeddings API: {e}") from None
 
     if "data" not in payload:
-        raise EmbedError(f"unexpected API response: {json.dumps(payload)[:500]}")
+        raise EmbedError(f"unexpected API response: {redact(json.dumps(payload), api_key)[:500]}")
     data = sorted(payload["data"], key=lambda d: d["index"])
     if len(data) != count:
         raise EmbedError(f"asked for {count} vectors, got {len(data)}")

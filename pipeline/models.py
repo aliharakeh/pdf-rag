@@ -1,4 +1,4 @@
-"""The embedding models offered in the UI: the Arabic shortlist, with what each one needs.
+"""Known embedding models (set embed.model in config.json): the Arabic shortlist, with what each one needs.
 
 Prices are fetched live from OpenRouter's public catalog (GET /api/v1/embeddings/models, no key);
 `price_usd_per_m` below is the fallback (checked 2026-12-21).
@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import time
 import urllib.request
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 
 CATALOG_URL = "https://openrouter.ai/api/v1/embeddings/models"
 PRICES_CHECKED = "2026-12-21"
@@ -146,23 +146,6 @@ def live_catalog(max_age: float = 3600) -> tuple[dict[str, dict], str | None]:
     except Exception as e:  # offline: fall back to the stored prices
         _live.update(at=time.time(), error=str(e))
         return (_live["data"] or {}), str(e)
-
-
-def catalog() -> dict:
-    """The shortlist for the UI, with live prices where available."""
-    live, error = live_catalog()
-    models = []
-    for m in MODELS:
-        row = asdict(m)
-        if m.id in live:
-            row["price_usd_per_m"] = live[m.id]["price_usd_per_m"]
-            row["context_tokens"] = live[m.id]["context_tokens"] or m.context_tokens
-            row["price_source"] = "live"
-        else:
-            row["price_source"] = f"as of {PRICES_CHECKED}"
-        row["available"] = (m.id in live) if live else None
-        models.append(row)
-    return {"models": models, "error": error}
 
 
 def price_per_m(model_id: str) -> float | None:

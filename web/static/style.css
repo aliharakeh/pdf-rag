@@ -188,7 +188,7 @@ kbd {
   border-radius: 8px;
   color: var(--muted); text-decoration: none; font-size: 0.85rem;
 }
-.status:hover { background: var(--surface-2); color: var(--text); }
+a.status:hover { background: var(--surface-2); color: var(--text); }
 .status-body { display: grid; min-inline-size: 0; }
 .status-text { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status-label { display: none; }
@@ -235,7 +235,6 @@ kbd {
   color: var(--muted); font-size: 0.8rem; text-decoration: none;
   max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-a.pill:hover { color: var(--text); border-color: var(--accent); }
 .pill:empty { display: none; }
 
 .badge {
@@ -577,7 +576,6 @@ button.cite:hover:not(:disabled) { background: var(--accent); color: var(--accen
 .theme-choice label { flex-direction: column; gap: 2px; font-size: 0.85rem; }
 .theme-choice .icon { inline-size: 18px; block-size: 18px; }
 #theme-system { display: block; font-size: 0.75rem; }
-.key-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin-block-start: -6px; }
 
 /* Sticky save bar: above the tab bar on phones. */
 .save-bar {
@@ -593,29 +591,6 @@ button.cite:hover:not(:disabled) { background: var(--accent); color: var(--accen
 .save-status { margin-inline-end: auto; font-size: 0.85rem; color: var(--muted); }
 /* Phones: the bar only appears when there is something to save or a message to read. */
 .save-bar:has(#settings-save:disabled):has(.save-status:empty) { display: none; }
-
-/* model picker */
-.model-cards { display: grid; gap: 6px; }
-.model-card {
-  display: grid; grid-template-columns: auto 1fr auto; gap: 0 10px; align-items: baseline;
-  padding: 10px 12px;
-  border: 1px solid var(--border); border-radius: var(--radius-sm);
-  background: var(--sunken);
-  cursor: pointer; font-size: 0.88rem;
-  transition: border-color 0.15s, background-color 0.15s;
-}
-.model-card:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
-.model-card:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
-.model-card input { grid-row: span 4; align-self: center; }
-.model-name { font-weight: 600; min-inline-size: 0; }
-.model-name code { display: block; font-weight: normal; color: var(--muted); font-size: 0.76rem; background: none; padding: 0; }
-.model-flag { color: var(--warn); }
-.price { text-align: end; white-space: nowrap; color: var(--muted); font-size: 0.8rem; }
-.price strong { font-size: 0.95rem; color: var(--accent); }
-.model-meta, .model-notes { grid-column: 2 / 4; color: var(--muted); font-size: 0.78rem; }
-.model-warn { grid-column: 2 / 4; color: var(--warn); font-size: 0.78rem; }
-/* Details only on the selected model; the others show them on hover (title). */
-.model-card:not(:has(input:checked)) :is(.model-notes, .model-warn) { display: none; }
 
 /* ================================================================ dialogs */
 dialog {
@@ -679,7 +654,6 @@ dialog.viewer[open] { display: grid; grid-template-rows: auto 1fr; }
   .steps li { grid-template-columns: 1fr; padding: 18px; align-content: start; }
   .steps li::before { grid-row: auto; margin-block-end: 6px; }
   .answer { padding: 22px 26px; }
-  .model-name code { display: inline; margin-inline-start: 6px; }
   .theme-choice { justify-self: start; }
   .theme-choice label { flex-direction: row; gap: 7px; font-size: 0.9rem; }
   #theme-system { display: inline; font-size: inherit; }
@@ -898,7 +872,7 @@ dialog.sheet[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto
 .sheet .result-text { max-block-size: none; overflow: visible; font-size: 1.02rem; }
 
 @media (hover: none) {
-  .result:hover, .model-card:hover { border-color: var(--border); }
+  .result:hover { border-color: var(--border); }
 }
 
 @media (prefers-reduced-motion: reduce) {

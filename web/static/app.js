@@ -115,16 +115,16 @@ function renderHeader(s) {
     el("strong", {}, money(est.cost_usd)),
     ` with ${m.label} (${perM(m.price_usd_per_m)}, ${m.price_source}). Rough estimate.`);
 
-  const a = s.config.answer;
+  const a = s.answer;
   const shortModel = a.model.replace(/^~?[^/]+\//, "");
   const answerTitle = `Answer model: ${a.model} · ${a.mode} retrieval · ${a.k} chunks · reasoning ${a.reasoning}`;
   setStatus("#answer-chip", shortModel, answerTitle);
   const askMeta = $("#ask-meta");
   askMeta.textContent = `${shortModel} · ${a.mode} · ${a.k} chunks · reasoning ${a.reasoning}`;
-  askMeta.title = `${answerTitle} (change in Settings)`;
+  askMeta.title = answerTitle;
 
-  setStatus("#key-chip", s.api_key ? `API key ✓ (${s.api_key})` : "No API key",
-    s.api_key ? "OpenRouter API key is set" : "No OpenRouter API key: add one in Settings", s.api_key ? "ok" : "warn");
+  setStatus("#key-chip", s.has_api_key ? "API key ✓" : "No API key",
+    s.has_api_key ? "OpenRouter API key is set on the server" : "No valid OPENROUTER_API_KEY on the server", s.has_api_key ? "ok" : "warn");
 
   if (!s.db) setStatus("#db-chip", "content.db not built", null, "warn");
   else if (s.db.error) setStatus("#db-chip", "content.db error", s.db.error, "warn");
@@ -422,67 +422,6 @@ function startPolling(runId, resume) {
 
 // ---------------------------------------------------------------- settings
 
-let modelCatalog = null;
-
-function selectedModel() {
-  const id = $("#settings-form").querySelector("input[name=model]:checked")?.value;
-  return modelCatalog?.models.find((m) => m.id === id) ?? null;
-}
-
-function onModelChange(keepDims) {
-  const f = $("#settings-form");
-  const m = selectedModel();
-  if (!m) return;
-  const previous = keepDims ?? +f.dimensions.value;
-  f.dimensions.replaceChildren(...m.dims_options.map((d) =>
-    el("option", { value: d }, `${d}${d === m.native_dims ? " (full)" : ""}${d === m.default_dims ? " · recommended" : ""}`)));
-  f.dimensions.value = m.dims_options.includes(previous) ? previous : m.default_dims;
-  f.dimensions.disabled = m.dims_options.length === 1;
-  $("#instruction-field").hidden = !m.query_format.includes("{instruction}");
-}
-
-// The catalog (live prices) is fetched once per page load; the cards are re-rendered from it.
-let catalogRequest = null;
-function loadModelCatalog() {
-  catalogRequest ??= api("GET", "/api/models").then((c) => (modelCatalog = c)).catch((e) => { catalogRequest = null; throw e; });
-  return catalogRequest;
-}
-
-async function renderModelCards(currentId, currentDims) {
-  const box = $("#model-cards");
-  if (!modelCatalog) box.replaceChildren(el("p", { class: "muted" }, "Loading prices…"));
-  try {
-    await loadModelCatalog();
-  } catch (e) {
-    box.replaceChildren(el("p", { class: "error" }, `Cannot load models: ${e.message}`));
-    return;
-  }
-  $("#models-error").textContent = modelCatalog.error
-    ? `Live prices unavailable (${modelCatalog.error}); showing prices as of the last check.` : "";
-  const allTokens = state.last?.estimate?.all_tokens ?? 0;
-  box.replaceChildren(...modelCatalog.models.map((m) => {
-    const radio = el("input", { type: "radio", name: "model", value: m.id, required: true });
-    radio.checked = m.id === currentId;
-    radio.addEventListener("change", () => onModelChange());
-    const cost = allTokens ? ` · ≈ ${money((allTokens * m.price_usd_per_m) / 1e6)} for your books` : "";
-    const dims = m.dims_options.length > 1 ? `${m.dims_options[0]}–${m.native_dims}d` : `${m.native_dims}d`;
-    // Compact: name + price, then one meta line. Notes and warnings show on the selected card (CSS), else on hover.
-    return el("label", { class: "model-card", title: [m.arabic_notes, ...m.warnings].join("\n") },
-      radio,
-      el("span", { class: "model-name" }, m.label, el("code", {}, m.id),
-        ...(m.warnings.length ? [el("span", { class: "model-flag" }, " ⚠")] : [])),
-      el("span", { class: "price", title: `Price ${m.price_source}` },
-        el("strong", {}, `$${+m.price_usd_per_m.toFixed(4)}`), " / 1M"),
-      el("span", { class: "model-meta" },
-        `${dims} · ${m.context_tokens.toLocaleString()} tokens${cost}` +
-        `${m.available === false ? " · not listed on OpenRouter right now" : ""}`),
-      el("span", { class: "model-notes" }, m.arabic_notes),
-      ...m.warnings.map((w) => el("span", { class: "model-warn" }, `⚠ ${w}`)));
-  }));
-  if (!selectedModel()) { const first = box.querySelector("input"); if (first) first.checked = true; }
-  onModelChange(currentDims);
-}
-
 // Settings is a page: the form keeps unsaved edits while you visit other tabs, and is refilled
 // from config.json only when it has no unsaved edits and the saved config changed.
 const settings = { dirty: false, filled: null };
@@ -497,29 +436,16 @@ function setSettingsDirty(dirty, message) {
   document.querySelector('.nav a[data-view="settings"]').classList.toggle("dirty", dirty);
 }
 
-function keySourceText(s) {
-  return s?.api_key
-    ? `A key is saved (${s.api_key}). Type a new one to replace it.`
-    : "No key yet. Create one at openrouter.ai/keys and paste it here; it is stored in .env (git-ignored).";
-}
-
 function fillSettings(force = false) {
   const c = state.config;
   if (!c) return;
-  const stamp = JSON.stringify(c) + (state.last?.api_key ?? "");
+  const stamp = JSON.stringify(c);
   if (!force && stamp === settings.filled) return;
   settings.filled = stamp;
   const f = $("#settings-form");
-  f.api_key.value = "";
-  for (const k of ["batch_size", "provider", "base_url", "query_instruction"]) f[k].value = c.embed[k] ?? "";
-  f.strip_diacritics.checked = c.embed.strip_diacritics;
-  renderModelCards(c.embed.model, c.embed.dimensions);
   for (const k of ["target_chars", "max_chars", "overlap_chars"]) f[k].value = c.chunk[k];
   f.ocr.value = c.extract.ocr;
   f.lang.value = c.extract.lang ?? "";
-  for (const k of ["model", "mode", "k", "max_context_chars", "reasoning", "temperature", "max_tokens"]) f[`answer_${k}`].value = c.answer[k];
-  showAnswerPrice();
-  $("#key-source").textContent = keySourceText(state.last);
   setSettingsDirty(false);
 }
 
@@ -529,25 +455,12 @@ async function saveSettings(event) {
   const cfg = {
     extract: { ocr: f.ocr.value, lang: f.lang.value.trim() || null },
     chunk: { target_chars: +f.target_chars.value, max_chars: +f.max_chars.value, overlap_chars: +f.overlap_chars.value },
-    embed: {
-      model: selectedModel()?.id ?? state.config.embed.model, dimensions: +f.dimensions.value, batch_size: +f.batch_size.value,
-      provider: f.provider.value.trim() || null, base_url: f.base_url.value.trim(),
-      query_instruction: f.query_instruction.value.trim() || null,
-      strip_diacritics: f.strip_diacritics.checked,
-    },
-    answer: {
-      model: f.answer_model.value.trim(), mode: f.answer_mode.value, k: +f.answer_k.value,
-      max_context_chars: +f.answer_max_context_chars.value, reasoning: f.answer_reasoning.value,
-      temperature: +f.answer_temperature.value, max_tokens: +f.answer_max_tokens.value,
-    },
   };
   const status = $("#settings-status");
   $("#settings-save").disabled = true;
   status.textContent = "Saving…";
   try {
     await api("POST", "/api/config", cfg);
-    if (f.api_key.value.trim()) await api("POST", "/api/key", { key: f.api_key.value.trim() });
-    f.api_key.value = "";
     settings.dirty = false;
     await refresh();
     fillSettings(true);
@@ -558,36 +471,6 @@ async function saveSettings(event) {
     status.classList.add("error-text");
     status.textContent = e.message;
   }
-}
-
-let answerPriceTimer = null;
-function showAnswerPrice() {
-  clearTimeout(answerPriceTimer);
-  answerPriceTimer = setTimeout(async () => {
-    const id = $("#settings-form").answer_model.value.trim();
-    const out = $("#answer-price");
-    if (!id) { out.textContent = ""; return; }
-    out.textContent = "Looking up the price…";
-    try {
-      const m = await api("GET", `/api/answer-model?id=${encodeURIComponent(id)}`);
-      const list = $("#answer-models");
-      if (!list.children.length) list.replaceChildren(...m.suggestions.map((s) => el("option", { value: s.id }, s.note)));
-      if ($("#settings-form").answer_model.value.trim() !== id) return;
-      out.textContent = m.found
-        ? `${m.name}: $${+m.input_usd_per_m.toFixed(4)} in / $${+m.output_usd_per_m.toFixed(4)} out per 1M tokens · ${m.context_tokens.toLocaleString()}-token context (live).`
-        : m.error ? `Price unavailable (${m.error}).` : "Not in OpenRouter's catalog: check the model id.";
-    } catch (e) {
-      out.textContent = e.message;
-    }
-  }, 300);
-}
-
-async function clearKey() {
-  const ok = await confirmDialog("Remove the saved API key?", "The key is deleted from .env. A key set as an environment variable is not affected.", "Remove");
-  if (!ok) return;
-  await api("POST", "/api/key", { key: null });
-  await refresh();
-  $("#key-source").textContent = state.last?.api_key ? "A key is still set in the environment." : "No key saved.";
 }
 
 // ---------------------------------------------------------------- appearance (light / dark / system)
@@ -1023,7 +906,7 @@ async function askQuestion(event) {
       renderAnswer();
       markCited();
       info.textContent = doneInfo(ev, retrieval)
-        + (ev.finish_reason === "length" ? " · ⚠ cut off at the max answer tokens (Settings)" : "");
+        + (ev.finish_reason === "length" ? " · ⚠ cut off at the max answer tokens" : "");
     } else if (ev.type === "error") {
       finished = true;
       info.classList.add("error-text");
@@ -1106,7 +989,6 @@ function init() {
     settingsForm.addEventListener(type, (e) => { if (e.target.name !== "theme" && !settings.dirty) setSettingsDirty(true); });
   }
   $("#settings-revert").addEventListener("click", () => fillSettings(true));
-  $("#clear-key").addEventListener("click", clearKey);
   for (const a of document.querySelectorAll(".settings-nav a")) {
     a.addEventListener("click", (e) => {  // jump within the page without changing the view's URL
       e.preventDefault();
@@ -1179,7 +1061,6 @@ function init() {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("#ask-form").requestSubmit(); }
   });
   $("#ask-stop").addEventListener("click", () => askState.controller?.abort());
-  $("#settings-form").answer_model.addEventListener("input", showAnswerPrice);
 
   $("#tab-pages").addEventListener("click", () => showTab("pages"));
   $("#tab-chunks").addEventListener("click", () => showTab("chunks"));

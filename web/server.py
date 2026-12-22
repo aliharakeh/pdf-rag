@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT_DIR))
 from pipeline import answer, apikey, models, search  # noqa: E402
 from pipeline.books import Book, find_books, orphan_folders, sha256_of  # noqa: E402
 from pipeline.chunk import read_chunks  # noqa: E402
-from pipeline.config import load_config, save_config  # noqa: E402
+from pipeline.config import UI_SECTIONS, load_config, save_ui_config  # noqa: E402
 from pipeline.db import summarize  # noqa: E402
 from pipeline.embed import EmbedSettings, cached_shas  # noqa: E402
 
@@ -141,7 +141,6 @@ def book_state(book: Book, settings: EmbedSettings, in_db: set[str]) -> dict:
         "embedded": len(done),
         "unique_chunks": len(shas),
         "missing_chars": missing_chars,
-        "chars": sum(len(t) for t in text_of.values()),
         "in_db": book.id in in_db,
     }
 
@@ -169,12 +168,12 @@ def full_state() -> dict:
             "chunks": sum(b["unique_chunks"] - b["embedded"] for b in book_rows if b["extracted"]),
             "tokens": round(missing_tokens),
             "cost_usd": round(missing_tokens * price / 1_000_000, 6) if price is not None else None,
-            "all_tokens": round(sum(b["chars"] for b in book_rows) / CHARS_PER_TOKEN),
         },
         "orphans": [p.name for p in orphan_folders(books, OUTPUT_DIR)],
         "db": db,
-        "config": cfg,
-        "api_key": apikey.key_source(),
+        "config": {name: cfg[name] for name in UI_SECTIONS},
+        "answer": {k: cfg["answer"][k] for k in ("model", "mode", "k", "reasoning")},
+        "has_api_key": apikey.has_api_key(),
         "job": JOB.snapshot(len(JOB.lines)) | {"lines": []},
     }
 
@@ -257,8 +256,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if not parts or parts == ["index.html"]:
                 return self._file(STATIC_DIR / "index.html", "text/html; charset=utf-8")
-            if parts[0] == "static" and len(parts) == 2 and (STATIC_DIR / parts[1]).is_file():
-                return self._file(STATIC_DIR / parts[1])
+            if parts[0] == "static" and len(parts) == 2:
+                # Match real file names: a decoded "../" or drive path must never reach the file system.
+                for path in STATIC_DIR.iterdir():
+                    if path.name == parts[1] and path.is_file():
+                        return self._file(path)
             if parts == ["api", "state"]:
                 return self._json(full_state())
             if parts == ["api", "job"]:
@@ -270,10 +272,6 @@ class Handler(BaseHTTPRequestHandler):
                 meta = (summarize(db_path) or {}).get("meta") or {}
                 return self._json({"books": search.books(db_path), "meta": meta or None,
                                    "query_format": self._query_format(meta)})
-            if parts == ["api", "models"]:
-                return self._json(models.catalog())
-            if parts == ["api", "answer-model"]:
-                return self._json(answer.model_info(query.get("id") or load_config()["answer"]["model"]))
             if len(parts) == 4 and parts[:2] == ["api", "books"]:
                 book = get_book(parts[2])
                 if parts[3] == "pdf":
@@ -295,7 +293,8 @@ class Handler(BaseHTTPRequestHandler):
         if parts != ["api", "upload"]:
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         name = query.get("name", "").strip()
-        if (not name.lower().endswith(".pdf") or INVALID_NAME.search(name) or name.startswith(".")
+        # No leading "-": build_db.py would read the book name as an option.
+        if (not name.lower().endswith(".pdf") or INVALID_NAME.search(name) or name.startswith((".", "-"))
                 or name in (".pdf",) or len(name) > 200):
             return self._error(HTTPStatus.BAD_REQUEST, f"not an acceptable PDF file name: {name!r}")
         length = int(self.headers.get("Content-Length") or 0)
@@ -364,10 +363,8 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["api", "ask"]:
                 return self._ask(body)
             if parts == ["api", "config"]:
-                return self._json({"config": save_config(body)})
-            if parts == ["api", "key"]:
-                apikey.save_api_key(body.get("key") or None)
-                return self._json({"api_key": apikey.key_source()})
+                save_ui_config(body)
+                return self._json({"ok": True})
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         except LookupError as e:
             return self._error(HTTPStatus.NOT_FOUND, str(e))
