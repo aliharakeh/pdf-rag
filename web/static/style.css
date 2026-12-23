@@ -209,6 +209,8 @@ a.status:hover { background: var(--surface-2); color: var(--text); }
 
 .page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 16px; }
 .page-head > div { flex: 1 1 260px; }
+.head-actions { display: flex; gap: 8px; }
+.page-head > .head-actions { flex: none; }
 .lede { color: var(--muted); margin-block-start: 4px; font-size: 0.92rem; }
 
 /* ================================================================ building blocks */
@@ -606,6 +608,16 @@ dialog > h2 { margin-block-end: 8px; font-size: 1.15rem; }
 #confirm-text { color: var(--muted); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-block-start: 20px; flex-wrap: wrap; }
 
+/* Add text: the text box takes the height that is left, so the buttons stay in view above the keyboard. */
+dialog.text-dialog { inline-size: 100%; max-inline-size: min(640px, calc(100vw - 24px)); max-block-size: calc(100dvh - 24px); }
+dialog.text-dialog[open] { display: flex; flex-direction: column; }
+.text-dialog form { display: flex; flex-direction: column; gap: 14px; min-block-size: 0; }
+.text-dialog .field .hint { font-weight: normal; }
+.text-field { flex: 0 1 auto; min-block-size: 0; grid-template-rows: auto minmax(0, 1fr); }
+.text-field textarea { min-block-size: 5em; }
+.text-dialog .dialog-actions { margin-block-start: 0; }
+#text-error:empty { display: none; }
+
 /* Book viewer: full screen on phones, text only (the PDF opens in the browser's viewer). */
 dialog.viewer {
   inline-size: 100vw; max-inline-size: 100vw;
@@ -744,6 +756,10 @@ dialog.viewer[open] { display: grid; grid-template-rows: auto 1fr; }
   .viewer-list { padding: 14px 16px; }
 }
 
+/* Pasted texts have no PDF to show beside them. */
+.viewer.text-only .viewer-body { grid-template-columns: minmax(0, 1fr); }
+.viewer.text-only .viewer-body iframe { display: none; }
+
 /* ================================================================ phones only (the opposite of the wide-screen query) */
 .bar-title, .phone-only, .question, button.more { display: none; }
 .fold > summary { cursor: pointer; }
@@ -767,10 +783,11 @@ dialog.viewer[open] { display: grid; grid-template-rows: auto 1fr; }
   .status-button { border-color: transparent; background: none; }
   .status-dot { inset-block-start: 9px; inset-inline-end: 9px; }
   .status-list[popover] { inset-block-start: calc(max(4px, env(safe-area-inset-top, 0px)) + 50px); }
-  .page-head:not(:has(.button)), .page-head > div {
+  .page-head:not(:has(.button)), .page-head > div:not(.head-actions) {
     position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%);
   }
-  .page-head > .button { inline-size: 100%; }
+  .page-head > .head-actions { inline-size: 100%; }
+  .head-actions > * { flex: 1; }
 
   /* Folded secondary controls; the explanations go with them. */
   .fold > summary {

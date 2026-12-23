@@ -1,10 +1,10 @@
-"""Build output/content.db from the PDF books in input/.
+"""Build output/content.db from the books in input/.
 
-Each PDF is one book: its file name (without .pdf) is its id and title, and it gets its
-own folder in output/ that nothing else writes to.
+Each PDF, or .txt file of pasted texts, is one book: its file name (without extension) is its id
+and title, and it gets its own folder in output/ that nothing else writes to.
 
 Steps:
-  1. extract   Dark Line text, one file per page               -> output/<book>/pages/
+  1. extract   text, one file per page (Dark Line for PDFs)     -> output/<book>/pages/
   2. chunk     pages -> searchable pieces, Arabic-normalized    -> output/<book>/chunks.jsonl
   3. embed     a vector per piece (cached per book)             -> output/<book>/embeddings.sqlite
   4. assemble  documents, pages, chunks, vectors, keyword index -> output/content.db
@@ -23,7 +23,7 @@ from pathlib import Path
 from pipeline import models, normalize
 from pipeline.apikey import get_api_key
 from pipeline.books import find_books, orphan_folders
-from pipeline.chunk import ChunkSettings, chunk_pages, write_chunks
+from pipeline.chunk import ChunkSettings, chunk_book, write_chunks
 from pipeline.config import load_config
 from pipeline.db import BookRows, build_database
 from pipeline.embed import EmbedError, EmbedSettings, cached_vectors, embed_chunks
@@ -33,13 +33,13 @@ HERE = Path(__file__).resolve().parent
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Build output/content.db from the PDF books in input/.")
-    parser.add_argument("--input", type=Path, default=HERE / "input", help="folder of PDF books (default: input/)")
+    parser = argparse.ArgumentParser(description="Build output/content.db from the books in input/.")
+    parser.add_argument("--input", type=Path, default=HERE / "input", help="folder of books, .pdf or .txt (default: input/)")
     parser.add_argument("--output", type=Path, default=HERE / "output", help="output folder (default: output/)")
-    parser.add_argument("--only", nargs="+", metavar="BOOK", help="process only these books (file names, .pdf optional)")
+    parser.add_argument("--only", nargs="+", metavar="BOOK", help="process only these books (file names, extension optional)")
     parser.add_argument("--force", action="store_true", help="extract again even if a book has not changed")
     parser.add_argument("--no-embed", action="store_true", help="skip the embedding step (no API calls)")
-    parser.add_argument("--prune", action="store_true", help="delete output folders whose PDF is gone from input/")
+    parser.add_argument("--prune", action="store_true", help="delete output folders whose source file is gone from input/")
     parser.add_argument("--ocr", choices=["off", "auto", "force"], help="OCR for scanned pages (config: extract.ocr)")
     parser.add_argument("--lang", help="OCR language hint, e.g. ar (config: extract.lang)")
     parser.add_argument("--model", help="embedding model (config: embed.model)")
@@ -82,17 +82,19 @@ def main() -> int:
         print(f"Input folder not found: {input_dir}", file=sys.stderr)
         return 1
 
-    darkline = darkline_path()
-    version = darkline_version(darkline)
-
     books = find_books(input_dir, output_dir)
     if args.only:
-        wanted = {name.removesuffix(".pdf").casefold() for name in args.only}
-        books = [b for b in books if b.id.casefold() in wanted]
+        wanted = {name.casefold() for name in args.only}
+        books = [b for b in books if wanted & {b.id.casefold(), b.source.name.casefold()}]
 
-    print(f"{version}  |  input: {input_dir}  |  {len(books)} book(s)")
+    darkline = version = None
+    if any(not b.is_text for b in books):  # pasted texts need no Dark Line
+        darkline = darkline_path()
+        version = darkline_version(darkline)
+
+    print(f"{version or 'texts only'}  |  input: {input_dir}  |  {len(books)} book(s)")
     if not books:
-        print("Put PDF files in the input folder and run again.")
+        print("Put PDF or .txt files in the input folder and run again.")
         return 0
 
     failed: list[str] = []
@@ -110,7 +112,7 @@ def main() -> int:
         state = "unchanged, skipped" if manifest.pop("_skipped", False) else "extracted"
         empty = manifest["pages_without_text"]
         note = f", {len(empty)} page(s) without text" if empty else ""
-        print(f"  {book.id}: {manifest['page_count']} pages{note} ({state})")
+        print(f"  {book.id}: {manifest['page_count']} {'text(s)' if book.is_text else 'pages'}{note} ({state})")
         extracted.append((book, manifest))
 
     # 2. chunk (cheap and deterministic: always redone, so setting changes apply)
@@ -120,7 +122,7 @@ def main() -> int:
     rows: list[BookRows] = []
     for book, manifest in extracted:
         pages = read_pages(book)
-        chunk_list = chunk_pages(pages, chunk_settings, strip_diacritics)
+        chunk_list = chunk_book(book, pages, chunk_settings, strip_diacritics)
         write_chunks(book, chunk_list)
         chunks = [vars(c) for c in chunk_list]
         rows.append(BookRows(manifest, pages, chunks, None))
@@ -194,9 +196,9 @@ def main() -> int:
     for folder in orphans:
         if args.prune:
             shutil.rmtree(folder)
-            print(f"  removed {folder.name}/ (its PDF is no longer in input/)")
+            print(f"  removed {folder.name}/ (its source file is no longer in input/)")
         else:
-            print(f"  note: {folder.name}/ has no PDF in input/ any more (not in content.db; --prune deletes it)")
+            print(f"  note: {folder.name}/ has no source file in input/ any more (not in content.db; --prune deletes it)")
 
     if failed:
         print(f"\n{len(failed)} book(s) failed: {', '.join(dict.fromkeys(failed))}", file=sys.stderr)

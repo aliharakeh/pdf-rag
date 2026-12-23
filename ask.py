@@ -24,7 +24,7 @@ HERE = Path(__file__).resolve().parent
 def main() -> int:
     parser = argparse.ArgumentParser(description="Ask a question about the books in content.db.")
     parser.add_argument("question")
-    parser.add_argument("--book", help="only this book (its id = PDF file name without .pdf)")
+    parser.add_argument("--book", help="only this book (its id = file name without extension)")
     parser.add_argument("--db", type=Path, default=HERE / "output" / "content.db")
     parser.add_argument("--model", help="OpenRouter chat model (config: answer.model)")
     parser.add_argument("--mode", choices=["hybrid", "semantic", "keyword"], help="retrieval (config: answer.mode)")

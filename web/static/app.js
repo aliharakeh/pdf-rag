@@ -46,6 +46,14 @@ function icon(name) {
   return svg;
 }
 
+const isText = (b) => b?.kind === "text"; // a title of pasted texts: its "pages" are the texts, in order
+
+// "page 3", "pages 3–4", or "text 3".
+function pageLabel(book, r) {
+  const word = isText(book) ? "text" : "page";
+  return r.page_start === r.page_end ? `${word} ${r.page_start}` : `${word}s ${r.page_start}–${r.page_end}`;
+}
+
 function formatBytes(n) {
   const units = ["B", "KB", "MB", "GB"];
   let i = 0;
@@ -151,7 +159,7 @@ function renderStats(s) {
   const sum = (key) => s.books.reduce((n, b) => n + (b[key] || 0), 0);
   const extracted = s.books.filter((b) => b.extracted).length;
   $("#stat-books").textContent = s.books.length.toLocaleString();
-  $("#stat-pages").textContent = s.books.length ? `${sum("page_count").toLocaleString()} pages` : "add PDFs to start";
+  $("#stat-pages").textContent = s.books.length ? `${sum("page_count").toLocaleString()} pages` : "add PDFs or text to start";
   $("#stat-chunks").textContent = extracted ? sum("chunks").toLocaleString() : "–";
   $("#stat-extracted").textContent = s.books.length ? `${extracted}/${s.books.length} books extracted` : "";
 
@@ -177,7 +185,7 @@ function statusCell(text, kind) {
 // Narrow cards: one status instead of five columns, naming the next step when there is one.
 function bookState(b) {
   if (!b.extracted) return ["Not processed yet", "none"];
-  if (b.changed) return ["PDF changed: process again", "warn"];
+  if (b.changed) return [isText(b) ? "New text: process again" : "PDF changed: process again", "warn"];
   if (!b.unique_chunks) return ["No text found", "warn"];
   if (b.embedded < b.unique_chunks) return [`Embedded ${b.embedded}/${b.unique_chunks}`, "warn"];
   if (!b.in_db) return ["Not in content.db: run Process all", "warn"];
@@ -201,7 +209,7 @@ function renderBooks(s) {
 
     let extracted;
     if (!b.extracted) extracted = statusCell("not yet", "none");
-    else if (b.changed) extracted = statusCell("PDF changed", "warn");
+    else if (b.changed) extracted = statusCell(isText(b) ? "new text" : "PDF changed", "warn");
     else extracted = statusCell(b.pages_without_text.length ? `✓ (${b.pages_without_text.length} empty pages)` : "✓", b.pages_without_text.length ? "warn" : "ok");
 
     let embedded;
@@ -210,13 +218,13 @@ function renderBooks(s) {
     else embedded = statusCell(`${b.embedded}/${b.unique_chunks}`, b.embedded ? "warn" : "none");
 
     const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
-    const meta = [b.page_count != null ? count(b.page_count, "page") : null, b.extracted ? count(b.chunks, "chunk") : null].filter(Boolean);
+    const meta = [b.page_count != null ? count(b.page_count, isText(b) ? "text" : "page") : null, b.extracted ? count(b.chunks, "chunk") : null].filter(Boolean);
     const [stateText, stateKind] = bookState(b);
     const emptyPages = b.extracted ? b.pages_without_text.length : 0;
 
     tbody.append(el("tr", { dataset: { book: b.id } },
       el("td", {}, el("label", { class: "row-check" }, check)),
-      el("td", {}, el("div", { class: "book-cell" }, el("span", { class: "book-icon" }, icon("file")),
+      el("td", {}, el("div", { class: "book-cell" }, el("span", { class: "book-icon" }, icon(isText(b) ? "text" : "file")),
         el("div", {},
           el("div", { class: "book-title" }, el("bdi", {}, b.id)),
           el("div", { class: "book-file" }, formatBytes(b.size_bytes),
@@ -243,7 +251,7 @@ function renderBooks(s) {
   const orphans = $("#orphans");
   orphans.hidden = !s.orphans.length;
   orphans.textContent = s.orphans.length
-    ? `Output folders without a PDF in input/: ${s.orphans.join(", ")}. They are left out of content.db.`
+    ? `Output folders without a file in input/: ${s.orphans.join(", ")}. They are left out of content.db.`
     : "";
   updateSelectionUi();
 }
@@ -352,6 +360,48 @@ async function uploadFiles(files) {
   await refresh();
 }
 
+// Existing titles as suggestions, and a hint saying whether this title is one of them.
+function openTextDialog() {
+  $("#text-titles").replaceChildren(...state.books.filter(isText).map((b) => el("option", { value: b.id })));
+  $("#text-error").textContent = "";
+  showTitleHint();
+  $("#text-dialog").showModal();
+}
+
+function showTitleHint() {
+  const title = $("#text-title").value.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+  const book = title && state.books.find((b) => b.id.normalize("NFC").toLowerCase() === title);
+  $("#text-title-hint").textContent = !book ? "Use the same title again to group texts together."
+    : isText(book) ? "This title exists: the text will be added to it."
+    : "A PDF already has this title: choose another one.";
+}
+
+async function submitText(event) {
+  event.preventDefault();
+  const f = event.target, error = $("#text-error"), submit = f.querySelector("button[type=submit]");
+  error.textContent = "";
+  submit.disabled = true;
+  let saved;
+  try {
+    saved = await api("POST", "/api/texts", { title: f.title.value, text: f.text.value });
+  } catch (e) {
+    error.textContent = e.message;
+    return;
+  } finally {
+    submit.disabled = false;
+  }
+  f.reset();
+  $("#text-dialog").close();
+  const status = $("#upload-status"), where = `“${saved.id}” (text ${saved.number})`;
+  status.textContent = saved.added ? `Saved in ${where}.` : `This exact text is already in ${where}.`;
+  await refresh();
+  goToBook(state.books.findIndex((b) => b.id === saved.id), "instant");
+  if (!saved.added) return;
+  const started = await run([], { force: false, no_embed: false }); // cached vectors: only new text is paid for
+  status.textContent += started ? " Adding it to content.db: progress is under Pipeline."
+    : " Not in content.db yet: press Process all once the pipeline is free.";
+}
+
 async function removeBook(b) {
   const ok = await confirmDialog("Remove book?",
     `This deletes "${b.file_name}" from input/ and its output folder (pages, chunks, cached vectors). content.db keeps it until the next "Process all".`,
@@ -368,13 +418,15 @@ async function removeBook(b) {
 
 // ---------------------------------------------------------------- run & log
 
-async function run(books) {
-  const body = { books, force: $("#opt-force").checked, no_embed: $("#opt-no-embed").checked };
+async function run(books, options = { force: $("#opt-force").checked, no_embed: $("#opt-no-embed").checked }) {
+  const body = { books, ...options };
   try {
     const { run_id } = await api("POST", "/api/run", body);
     startPolling(run_id, false);
+    return true;
   } catch (e) {
     appendLog(`! ${e.message}`);
+    return false;
   }
 }
 
@@ -574,14 +626,18 @@ const wideLayout = matchMedia("(width >= 860px) and (height >= 500px)"); // same
 const pdfUrl = (id, page) => bookUrl(id, "pdf") + (page ? `#page=${page}` : "");
 
 async function openViewer(b, page) {
+  const text = isText(b);
   viewer.book = b;
   $("#viewer-title").textContent = b.id;
+  $("#viewer").classList.toggle("text-only", text);
+  $("#tab-pages").textContent = text ? "Texts" : "Pages";
+  $("#viewer-open-pdf").hidden = text;
   $("#viewer-open-pdf").href = pdfUrl(b.id, page);
-  $("#viewer-pdf").src = wideLayout.matches ? pdfUrl(b.id, page) : "about:blank";
+  $("#viewer-pdf").src = wideLayout.matches && !text ? pdfUrl(b.id, page) : "about:blank";
   $("#viewer-list").replaceChildren(el("p", { class: "muted" }, "Loading…"));
   $("#viewer").showModal();
   [viewer.pages, viewer.chunks] = await Promise.all([api("GET", bookUrl(b.id, "pages")), api("GET", bookUrl(b.id, "chunks"))]);
-  if (page && !wideLayout.matches) viewer.tab = "pages"; // no PDF beside the text: show that page's text instead
+  if (page && (text || !wideLayout.matches)) viewer.tab = "pages"; // no PDF beside the text: show that page's text instead
   showTab(viewer.tab);
   if (page && viewer.tab === "pages") document.getElementById(`viewer-page-${page}`)?.scrollIntoView({ block: "start" });
 }
@@ -597,19 +653,18 @@ function showTab(tab) {
   viewer.tab = tab;
   $("#tab-pages").setAttribute("aria-selected", tab === "pages");
   $("#tab-chunks").setAttribute("aria-selected", tab === "chunks");
-  const list = $("#viewer-list");
+  const list = $("#viewer-list"), text = isText(viewer.book);
+  const showInPdf = (page) => (text ? null : el("button", { type: "button", class: "link", onclick: () => goToPage(page) }, "Show in PDF"));
   list.setAttribute("aria-labelledby", tab === "pages" ? "tab-pages" : "tab-chunks");
   if (tab === "pages") {
     list.replaceChildren(...viewer.pages.map((p) => el("article", { class: `item${p.text ? "" : " empty-page"}`, id: `viewer-page-${p.page}` },
       el("div", { class: "item-head" },
-        el("span", {}, `Page ${p.page}`),
-        el("button", { type: "button", class: "link", onclick: () => goToPage(p.page) }, "Show in PDF")),
+        el("span", {}, `${text ? "Text" : "Page"} ${p.page}`), showInPdf(p.page)),
       el("p", { class: "item-text", dir: "auto" }, p.text || "(no text on this page: a scan or a drawing)"))));
   } else {
     list.replaceChildren(...(viewer.chunks.length ? viewer.chunks.map((c) => el("article", { class: "item" },
       el("div", { class: "item-head" },
-        el("span", {}, `#${c.ord} · page${c.page_start === c.page_end ? ` ${c.page_start}` : `s ${c.page_start}–${c.page_end}`} · ${c.text.length} chars${c.heading ? ` · ${c.heading}` : ""}`),
-        el("button", { type: "button", class: "link", onclick: () => goToPage(c.page_start) }, "Show in PDF")),
+        el("span", {}, `#${c.ord} · ${pageLabel(viewer.book, c)} · ${c.text.length} chars${c.heading ? ` · ${c.heading}` : ""}`), showInPdf(c.page_start)),
       el("p", { class: "item-text", dir: "auto" }, c.text))) : [el("p", { class: "muted" }, "No chunks yet: run Process.")]));
   }
   list.scrollTop = 0;
@@ -693,7 +748,7 @@ function addShowMore(card) {
   card.append(more);
 }
 
-const viewPageLabel = () => (wideLayout.matches ? "Show in PDF" : "View page"); // phones open the page's text
+const viewPageLabel = (book) => (isText(book) ? "View text" : wideLayout.matches ? "Show in PDF" : "View page"); // phones open the page's text
 
 function scoreLabel(r, mode) {
   const bits = [];
@@ -728,13 +783,13 @@ async function runSearch(event) {
     const pattern = highlightPattern(res.query_normalized);
     out.replaceChildren(...res.results.map((r) => {
       const book = state.books.find((b) => b.id === r.doc_id);
-      const pages = r.page_start === r.page_end ? `page ${r.page_start}` : `pages ${r.page_start}–${r.page_end}`;
+      const pages = pageLabel(book, r);
       return el("article", { class: "result" },
         el("div", { class: "result-head" },
           el("span", {}, el("strong", {}, `#${r.rank} `), el("bdi", {}, r.title), ` · ${pages}`,
             r.heading ? [" · ", el("bdi", {}, r.heading)] : null),
           el("span", {}, el("span", { class: "badge" }, scoreLabel(r, mode)),
-            book ? el("button", { type: "button", class: "link", onclick: () => openViewer(book, r.page_start) }, viewPageLabel()) : null)),
+            book ? el("button", { type: "button", class: "link", onclick: () => openViewer(book, r.page_start) }, viewPageLabel(book)) : null)),
         el("p", { class: "result-text", dir: "auto" }, highlighted(r.text, pattern)));
     }));
     out.querySelectorAll(".result").forEach(addShowMore);
@@ -758,13 +813,14 @@ function openSourceSheet(n) {
   const s = askState.sources.find((x) => x.n === n);
   if (!s) return;
   const book = state.books.find((b) => b.id === s.doc_id);
-  const pages = s.page_start === s.page_end ? `page ${s.page_start}` : `pages ${s.page_start}–${s.page_end}`;
+  const pages = pageLabel(book, s);
   $("#sheet-title").replaceChildren(el("span", { class: "cite static" }, String(n)), el("bdi", {}, s.title), ` · ${pages}`);
   $("#sheet-body").replaceChildren(
     ...(s.heading ? [el("p", { class: "muted small", dir: "auto" }, s.heading)] : []),
     el("p", { class: "result-text", dir: "auto" }, highlighted(s.text, highlightPattern(askState.query))));
   const open = $("#sheet-open");
   open.hidden = !book;
+  open.textContent = viewPageLabel(book);
   open.onclick = () => { $("#source-sheet").close(); openViewer(book, s.page_start); };
   $("#source-sheet").showModal();
   $("#sheet-body").scrollTop = 0;
@@ -793,7 +849,7 @@ function inline(text) {
       const s = askState.sources.find((x) => x.n === n);
       out.push(el("button", {
         type: "button", class: "cite", onclick: () => focusSource(n),
-        title: s ? `${s.title}, ${s.page_start === s.page_end ? `page ${s.page_start}` : `pages ${s.page_start}–${s.page_end}`}` : "unknown source",
+        title: s ? `${s.title}, ${pageLabel(state.books.find((b) => b.id === s.doc_id), s)}` : "unknown source",
       }, String(n)));
     }
     last = m.index + m[0].length;
@@ -827,7 +883,7 @@ function renderSources(sources, query) {
   $("#ask-sources").replaceChildren(...(sources.length ? [el("h3", {}, `Sources (${sources.length})`)] : []),
     ...sources.map((s) => {
       const book = state.books.find((b) => b.id === s.doc_id);
-      const pages = s.page_start === s.page_end ? `page ${s.page_start}` : `pages ${s.page_start}–${s.page_end}`;
+      const pages = pageLabel(book, s);
       return el("details", { class: "source", id: `source-${s.n}` },
         el("summary", {},
           el("span", { class: "cite static" }, String(s.n)),
@@ -835,7 +891,7 @@ function renderSources(sources, query) {
         el("div", { class: "source-tools" },
           el("span", { class: "badge" }, [s.semantic_rank ? `semantic #${s.semantic_rank}` : null,
             s.keyword_rank ? `keyword #${s.keyword_rank}` : null].filter(Boolean).join(" · ") || "retrieved"),
-          book ? el("button", { type: "button", class: "link", onclick: () => openViewer(book, s.page_start) }, viewPageLabel()) : null),
+          book ? el("button", { type: "button", class: "link", onclick: () => openViewer(book, s.page_start) }, viewPageLabel(book)) : null),
         el("p", { class: "result-text", dir: "auto" }, highlighted(s.text, pattern)));
     }));
 }
@@ -956,6 +1012,11 @@ async function askQuestion(event) {
 
 function init() {
   $("#file-input").addEventListener("change", (e) => { uploadFiles(e.target.files); e.target.value = ""; });
+
+  $("#add-text").addEventListener("click", openTextDialog);
+  $("#text-title").addEventListener("input", showTitleHint);
+  $("#text-form").addEventListener("submit", submitText);
+  $("#text-cancel").addEventListener("click", () => $("#text-dialog").close());
 
   const zone = $("#drop-zone");
   for (const type of ["dragenter", "dragover"]) {

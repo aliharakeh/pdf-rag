@@ -23,7 +23,7 @@ CREATE TABLE meta (
     value TEXT
 ) WITHOUT ROWID;
 
--- One row per PDF book. id = the PDF's file name without .pdf (also its title).
+-- One row per book (a PDF or a title of pasted texts). id = its file name without extension (also its title).
 CREATE TABLE documents (
     id           TEXT PRIMARY KEY,
     title        TEXT NOT NULL,
@@ -33,7 +33,7 @@ CREATE TABLE documents (
     extracted_at TEXT NOT NULL
 ) WITHOUT ROWID;
 
--- Full text of every page, for showing a result's page.
+-- Full text of every page, for showing a result's page. In a .txt book, page n is its nth text.
 CREATE TABLE pages (
     doc_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
     page   INTEGER NOT NULL,

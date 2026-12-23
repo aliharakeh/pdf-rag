@@ -1,4 +1,4 @@
-"""Local web UI for the embedding pipeline: add/remove PDF books, run the pipeline, inspect results.
+"""Local web UI for the embedding pipeline: add/remove books (PDFs, pasted texts), run the pipeline, inspect results.
 
     python web/server.py [--port 8765] [--no-browser]
 
@@ -12,7 +12,6 @@ import argparse
 import json
 import mimetypes
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -27,7 +26,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
 from pipeline import answer, apikey, models, search  # noqa: E402
-from pipeline.books import Book, find_books, orphan_folders, sha256_of  # noqa: E402
+from pipeline.books import INVALID_NAME, Book, add_text, find_books, orphan_folders, sha256_of  # noqa: E402
 from pipeline.chunk import read_chunks  # noqa: E402
 from pipeline.config import UI_SECTIONS, load_config, save_ui_config  # noqa: E402
 from pipeline.db import summarize  # noqa: E402
@@ -40,8 +39,8 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 INPUT_DIR = ROOT_DIR / "input"
 OUTPUT_DIR = ROOT_DIR / "output"
 BUILD_SCRIPT = ROOT_DIR / "build_db.py"
-INVALID_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 MAX_UPLOAD = 2 * 1024 ** 3  # 2 GB
+MAX_JSON = 5_000_000  # bytes; the largest is a pasted text
 
 
 # ---------------------------------------------------------------- pipeline job (one at a time)
@@ -105,13 +104,13 @@ JOB = Job()
 _sha_cache: dict[str, tuple[float, int, str]] = {}
 
 
-def _pdf_sha(pdf: Path) -> str:
-    st = pdf.stat()
-    key = str(pdf)
+def _source_sha(source: Path) -> str:
+    st = source.stat()
+    key = str(source)
     cached = _sha_cache.get(key)
     if cached and cached[0] == st.st_mtime and cached[1] == st.st_size:
         return cached[2]
-    digest = sha256_of(pdf)
+    digest = sha256_of(source)
     _sha_cache[key] = (st.st_mtime, st.st_size, digest)
     return digest
 
@@ -130,10 +129,11 @@ def book_state(book: Book, settings: EmbedSettings, in_db: set[str]) -> dict:
     missing_chars = sum(len(settings.document_format.replace("{text}", text_of[s])) for s in shas if s not in done)
     return {
         "id": book.id,
-        "file_name": book.pdf.name,
-        "size_bytes": book.pdf.stat().st_size,
+        "kind": "text" if book.is_text else "pdf",
+        "file_name": book.source.name,
+        "size_bytes": book.source.stat().st_size,
         "extracted": manifest is not None,
-        "changed": manifest is not None and manifest.get("sha256") != _pdf_sha(book.pdf),
+        "changed": manifest is not None and manifest.get("sha256") != _source_sha(book.source),
         "page_count": manifest["page_count"] if manifest else None,
         "pages_without_text": manifest["pages_without_text"] if manifest else [],
         "extracted_at": manifest["extracted_at"] if manifest else None,
@@ -216,7 +216,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _body_json(self) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
-        if length > 1_000_000:
+        if length > MAX_JSON:
             raise ValueError("request too large")
         return json.loads(self.rfile.read(length) or b"{}")
 
@@ -274,8 +274,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "query_format": self._query_format(meta)})
             if len(parts) == 4 and parts[:2] == ["api", "books"]:
                 book = get_book(parts[2])
-                if parts[3] == "pdf":
-                    return self._file(book.pdf, "application/pdf")
+                if parts[3] == "pdf" and not book.is_text:
+                    return self._file(book.source, "application/pdf")
                 if parts[3] == "pages":
                     return self._json([{"page": n, "text": t} for n, t in read_pages(book)] if book.pages_dir.is_dir() else [])
                 if parts[3] == "chunks":
@@ -305,6 +305,8 @@ class Handler(BaseHTTPRequestHandler):
         existing = [p for p in INPUT_DIR.iterdir() if p.name.casefold() == name.casefold()]
         if existing and query.get("overwrite") != "1":
             return self._error(HTTPStatus.CONFLICT, f"{existing[0].name} already exists")
+        if any(p.name.casefold() == f"{target.stem}.txt".casefold() for p in INPUT_DIR.iterdir()):
+            return self._error(HTTPStatus.BAD_REQUEST, f'"{target.stem}" is already a title of added texts: rename the PDF')
         tmp = INPUT_DIR / (name + ".part")
         remaining, first = length, b""
         with tmp.open("wb") as f:
@@ -343,6 +345,9 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("prune"):
                     args.append("--prune")
                 return self._json({"run_id": JOB.start(args)})
+            if parts == ["api", "texts"]:  # {title, text}: saved in input/; a run then embeds it
+                book_id, number, added = add_text(INPUT_DIR, str(body.get("title") or ""), str(body.get("text") or ""))
+                return self._json({"id": book_id, "number": number, "added": added})
             if parts == ["api", "stop"]:
                 return self._json({"stopped": JOB.stop()})
             if parts == ["api", "search"]:
@@ -416,7 +421,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             events.close()
 
-    # -- DELETE /api/books/<id>   (the PDF and its output folder)
+    # -- DELETE /api/books/<id>   (its file in input/ and its output folder)
     def do_DELETE(self) -> None:
         if not self._allowed(True):
             return
@@ -429,7 +434,7 @@ class Handler(BaseHTTPRequestHandler):
             book = get_book(parts[2])
         except LookupError as e:
             return self._error(HTTPStatus.NOT_FOUND, str(e))
-        book.pdf.unlink()
+        book.source.unlink()
         if book.folder.is_dir() and book.folder.resolve().parent == OUTPUT_DIR.resolve():
             shutil.rmtree(book.folder)
         return self._json({"ok": True})
@@ -440,7 +445,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Web UI for the pdf-rag embedding pipeline")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
-    parser.add_argument("--input", type=Path, default=INPUT_DIR, help="folder of PDF books (default: input/)")
+    parser.add_argument("--input", type=Path, default=INPUT_DIR, help="folder of books, .pdf or .txt (default: input/)")
     parser.add_argument("--output", type=Path, default=OUTPUT_DIR, help="output folder (default: output/)")
     args = parser.parse_args()
     INPUT_DIR, OUTPUT_DIR = args.input.resolve(), args.output.resolve()

@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 from .books import Book
 from .normalize import normalize
@@ -136,6 +136,16 @@ def chunk_pages(pages: list[tuple[int, str]], settings: ChunkSettings,
     if current:
         emit()
     return chunks
+
+
+def chunk_book(book: Book, pages: list[tuple[int, str]], settings: ChunkSettings,
+               strip_diacritics: bool = True) -> list[Chunk]:
+    """A PDF is chunked as one running text. Pasted texts are chunked one by one: a chunk never mixes
+    two of them, and adding a text leaves the earlier chunks (and their cached vectors) as they were."""
+    if not book.is_text:
+        return chunk_pages(pages, settings, strip_diacritics)
+    chunks = [c for page in pages for c in chunk_pages([page], settings, strip_diacritics)]
+    return [replace(c, ord=i) for i, c in enumerate(chunks)]
 
 
 def write_chunks(book: Book, chunks: list[Chunk]) -> None:

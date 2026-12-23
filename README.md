@@ -1,8 +1,8 @@
 # pdf-rag
 
-Ask questions about a set of PDFs (Arabic first) and get answers that cite the pages they come from.
+Ask questions about a set of PDFs and pasted texts (Arabic first) and get answers that cite the pages they come from.
 
-The PDFs are processed on a PC into one SQLite database, `output/content.db`: page text, chunks,
+They are processed on a PC into one SQLite database, `output/content.db`: page text, chunks,
 embedding vectors and a keyword index.
 
 ```
@@ -25,6 +25,11 @@ Each PDF is one **book**. Its file name without `.pdf` is the book's **id and ti
 (`input/كتاب الفقه.pdf` → book `كتاب الفقه`). Every book gets its own folder in `output/`,
 so two books never share an output.
 
+**Pasted texts** are grouped by title: `input/<title>.txt` holds every text added under that title
+(separated by form feeds), and the title is a book like any other. Each text counts as one "page"
+and is chunked on its own, so a chunk never mixes two texts. A title cannot be shared with a PDF
+(if both files are put in `input/` by hand, the PDF is used).
+
 ## Web UI (easiest)
 
 ```powershell
@@ -42,6 +47,8 @@ opens the PDF in the browser's own viewer.
 
 - **Embedding**: totals (books, chunks, % embedded, `content.db` size), then the books.
   - **Add PDFs** (button, or drop files anywhere) into `input/`; the trash icon deletes a PDF and its output folder.
+  - **Add text** takes a title and a text, saves it, then runs Process all so it lands in `content.db`.
+    A title that already exists (ignoring case) gets the text added to it; the same text twice is ignored.
   - Each book's status: pages, extracted, chunks, embedded (`cached/total`), in `content.db`.
   - **View**: the PDF next to its extracted pages or its chunks, to check extraction quality.
   - **Pipeline**: **Process selected** runs extract → chunk → embed on those books without touching
@@ -90,7 +97,7 @@ The server listens on 127.0.0.1 only.
 | `--only "Book A" "Book B"` | Process only these books (updates their folders, leaves `content.db` alone) |
 | `--force` | Extract again even if the PDF has not changed |
 | `--no-embed` | No API calls: use cached vectors only |
-| `--prune` | Delete output folders whose PDF was removed from `input/` |
+| `--prune` | Delete output folders whose source file was removed from `input/` |
 | `--ocr off\|auto\|force`, `--lang ar` | Override the extraction settings for this run |
 | `--model M`, `--dims N`, `--base-url URL` | Override the embedding settings for this run |
 | `--strip-diacritics` / `--no-strip-diacritics` | Override `embed.strip_diacritics` for this run |
@@ -126,7 +133,7 @@ which only sees whether a key is set. The server has no login: do not expose its
 
 ## What each step does
 
-1. **Extract**: Dark Line exports Markdown with page markers; one file per page. Skipped when the
+1. **Extract** (PDFs; pasted texts are used as they are): Dark Line exports Markdown with page markers; one file per page. Skipped when the
    PDF (SHA-256), the settings and the Dark Line version are unchanged.
 2. **Chunk**: paragraphs packed into chunks that keep page ranges and the current heading.
    `text_norm` applies normalization **ar-v2** (`pipeline/normalize.py`): harakat in presentation
@@ -176,10 +183,10 @@ A typical answer with the default settings costs about $0.0003 (≈4,500 prompt 
 ```
 output/
 ├── content.db                 everything search needs, all books in one file
-└── <book>/                    one folder per PDF
+└── <book>/                    one folder per book
     ├── book.json              id, title, file, sha256, page count, pages without text, settings
-    ├── book.md                Dark Line's full Markdown export (for checking)
-    ├── pages/0001.md …        one file per page (empty file = page with no text)
+    ├── book.md                Dark Line's full Markdown export (for checking; PDFs only)
+    ├── pages/0001.md …        one file per page, or per pasted text (empty file = page with no text)
     ├── chunks.jsonl           the chunks (text, text_norm, text_embed, pages, heading, hash)
     └── embeddings.sqlite      cached vectors
 ```
@@ -192,7 +199,7 @@ All books share one database; every row carries its book's `doc_id`.
 |---|---|
 | `meta` | `schema_version`, `built_at`, `embedding_model`, `embedding_dims`, `embedding_provider`, `query_format`, `document_format`, `normalization`, `strip_diacritics` (`1`/`0`) |
 | `documents` | One row per book: `id` (= file name), `title`, `file_name`, `page_count`, `sha256` |
-| `pages` | `(doc_id, page, text)`: the full text of every page |
+| `pages` | `(doc_id, page, text)`: the full text of every page (for pasted texts, page n is the nth text) |
 | `chunks` | `doc_id`, `ord`, `page_start`, `page_end`, `heading`, `text`, `text_norm` |
 | `chunk_vecs` | `(chunk_id, embedding)`: little-endian float32, L2-normalized (cosine = dot product) |
 | `chunks_fts` | FTS5 keyword index over `chunks.text_norm` |
@@ -205,7 +212,7 @@ with `WHERE doc_id = ?` (or all books without it).
 | File | Role |
 |---|---|
 | `build_db.py` | Entry point: runs the steps |
-| `pipeline/books.py` | Finds books in `input/`, names their folders |
+| `pipeline/books.py` | Finds books in `input/`, adds pasted texts, names their folders |
 | `pipeline/extract.py` | Dark Line export, page split, `book.json` |
 | `pipeline/normalize.py` | Arabic normalization (ar-v2), optional diacritics removal |
 | `pipeline/chunk.py` | Chunking |
