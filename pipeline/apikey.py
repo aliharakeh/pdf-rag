@@ -1,6 +1,7 @@
 """The OpenRouter API key: OPENROUTER_API_KEY from the environment, else .env (git-ignored).
 
-Read-only: nothing in the app writes the key, and the web UI only learns whether one is set.
+Shared by the admin app (embedding) and the public app (queries and answers).
+Read-only: nothing writes the key, and the admin page only learns whether one is set.
 """
 
 from __future__ import annotations

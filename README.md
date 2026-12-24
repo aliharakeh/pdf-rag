@@ -16,7 +16,8 @@ A question then goes through the three RAG steps:
 3. **Generate**: an LLM (DeepSeek V4.1 Flash through OpenRouter) answers from those sources only, citing them as [1], [2]…
 
 ```powershell
-.\scripts\web.ps1               # web UI: add PDFs, run extract → chunk → embed, inspect results, ask, try search
+.\scripts\public.ps1            # public app: ask and search
+.\scripts\admin.ps1             # admin app: add PDFs, run extract → chunk → embed, inspect results, settings
 .\scripts\build.ps1             # build content.db from the command line
 .\scripts\ask.ps1 "سؤالك"       # ask a question from the command line
 ```
@@ -30,20 +31,48 @@ so two books never share an output.
 and is chunked on its own, so a chunk never mixes two texts. A title cannot be shared with a PDF
 (if both files are put in `input/` by hand, the PDF is used).
 
-## Web UI (easiest)
+## Web apps
 
-```powershell
-.\scripts\web.ps1        # http://127.0.0.1:8765, opens the browser
+| App | Start | Address | Pages |
+|---|---|---|---|
+| **Public** | `.\scripts\public.ps1` | http://127.0.0.1:8765 | Ask, Search |
+| **Admin** | `.\scripts\admin.ps1` | http://127.0.0.1:8766 | Embedding, Settings |
+
+Each app is its own server process with its own API; run either one or both. On Linux:
+`python web/public.py --no-browser` and `python web/admin.py --no-browser`.
+
+They share three things:
+
+- **`config.json`**: the embedding model and the answer model, for both apps.
+- **`OPENROUTER_API_KEY`**: one environment variable; admin embeds the books with it, public embeds
+  questions and writes answers.
+- **`output/content.db`**: admin builds it, public reads it (a rebuilt one is picked up without a restart).
+
+The public app has no admin routes: it cannot add, remove or process books or change settings, and it
+shows only books that are in `content.db`. Anyone who can open it can read those books in full, PDFs included.
+
+### Access
+
+Both apps listen on 127.0.0.1 only, and there is no option to change that: on a PC or a VPS, only that
+machine can open them. They also refuse requests made under any host name but `127.0.0.1` or
+`localhost`. There is no login, so do not put a public reverse proxy in front of them. To open them from another
+device, use an SSH tunnel to the machine, then the same addresses:
+
+```
+ssh -L 8765:127.0.0.1:8765 -L 8766:127.0.0.1:8766 user@server
 ```
 
-The UI is built for phones first: four tabs in a bottom tab bar on a phone, a sidebar on a wide
-screen (it opens on Ask; links like `#search` open a tab directly). The status of the embedding model, answer model,
-API key and `content.db` is behind the button at the top right on a phone, and always in the sidebar
-on a wide screen.
+### Pages
+
+The pages are built for phones first: tabs in a bottom tab bar on a phone, a sidebar on a wide screen
+(links like `#search` open a tab directly). In the admin app, the status of the models, API key and
+`content.db` is behind the button at the top right on a phone, and always in the sidebar on a wide screen.
 
 On a phone, filters and pipeline options are folded, the Ask box is pinned above the tab bar, a
 citation opens its source as a bottom sheet, and Settings shows one section at a time. "View page" shows a page's extracted text full screen; **Open PDF**
 opens the PDF in the browser's own viewer.
+
+Admin:
 
 - **Embedding**: totals (books, chunks, % embedded, `content.db` size), then the books.
   - **Add PDFs** (button, or drop files anywhere) into `input/`; the trash icon deletes a PDF and its output folder.
@@ -54,16 +83,19 @@ opens the PDF in the browser's own viewer.
   - **Pipeline**: **Process selected** runs extract → chunk → embed on those books without touching
     `content.db`; **Process all & build content.db** runs every book, then rebuilds `content.db`.
     Shows the estimated cost of the next run and a live log. A dot on the tab means a run is in progress.
+- **Settings**: chunk sizes and OCR. **Save changes** writes them to `config.json`; **Revert** undoes
+  unsaved edits. Unsaved edits stay while you switch tabs. **Appearance** (System / Light / Dark) is
+  saved in the browser (the public app follows the system). Models, retrieval settings and the API key are not in the UI: see
+  [Settings and API key](#settings-configjson-and-api-key).
+
+Public:
+
 - **Search**: query `content.db` per book (or all books) as **Hybrid**, **Semantic** (embeddings)
   or **Keyword** (normal full-text search, free), with scores, ranks, timings, highlighted matches
   and "Show in PDF". Toggle the query prefix to compare.
 - **Ask (RAG)**: ask a question; the answer model replies from the retrieved chunks only. The answer
   streams in, with clickable citations [n] that open the source passage in the Sources column
   (and "Show in PDF"). The status line shows tokens, cost and timings. Ctrl+Enter sends.
-- **Settings**: chunk sizes and OCR. **Save changes** writes them to `config.json`; **Revert** undoes
-  unsaved edits. Unsaved edits stay while you switch tabs. **Appearance** (System / Light / Dark) is
-  saved in the browser. Models, retrieval settings and the API key are not in the UI: see
-  [Settings and API key](#settings-configjson-and-api-key).
 
 ## Embedding models (`pipeline/models.py`)
 
@@ -82,8 +114,6 @@ opens the PDF in the browser's own viewer.
 To switch, set `embed.model` and `embed.dimensions` in `config.json`, then run Process all.
 `content.db` records the exact `query_format` and `document_format` used, so a search wraps
 queries the same way.
-
-The server listens on 127.0.0.1 only.
 
 ## Command line
 
@@ -124,12 +154,13 @@ The server listens on 127.0.0.1 only.
 | `answer.temperature` / `max_tokens` | 0.2 / 2000 | Generation settings |
 | `answer.reasoning` | `off` | `low`/`medium`/`high`: the model thinks before answering (slower; thinking counts toward `max_tokens`) |
 
-The web UI can change only `extract` and `chunk`. The `embed` and `answer` sections are edited in
-`config.json` on the server and apply from the next request or run, without a restart.
+Both apps and the command line read this one file. The admin app can change only `extract` and `chunk`. The `embed` and `answer` sections are edited in
+`config.json` on the server and apply from the next request or run, without a restart. After changing `embed.model`
+or `embed.dimensions`, run Process all: until then, searches keep using the model `content.db` was built with.
 
 The key is read from the `OPENROUTER_API_KEY` environment variable, else from a git-ignored `.env`
-file (`OPENROUTER_API_KEY=sk-or-...`). The app never writes it and never sends it to the browser,
-which only sees whether a key is set. The server has no login: do not expose its port as it is.
+file (`OPENROUTER_API_KEY=sk-or-...`), by both apps. They never write it and never send it to the browser;
+the admin page only sees whether a key is set.
 
 ## What each step does
 
@@ -146,7 +177,7 @@ which only sees whether a key is set. The server has no login: do not expose its
 
 ## Search
 
-`pipeline/search.py` searches `content.db` (the web UI's Try search uses it):
+`pipeline/search.py` searches `content.db` (the public app and `ask.py` use it):
 
 1. `q = normalize(query)` (ar-v2) for keyword search. For the embedded query, remove diacritics
    only when `meta.strip_diacritics` is `"1"` (missing = `"1"`).
@@ -222,6 +253,8 @@ with `WHERE doc_id = ?` (or all books without it).
 | `pipeline/answer.py`, `ask.py` | Answers: retrieve → sources in the prompt → chat model (RAG steps 2–3) |
 | `pipeline/models.py` | The model shortlist: sizes, prefixes, live prices |
 | `pipeline/config.py`, `pipeline/apikey.py` | `config.json` and the API key |
-| `web/server.py`, `web/static/` | The web UI (standard library HTTP server + plain HTML/JS) |
+| `web/admin.py`, `web/static/admin/` | The admin app: books, pipeline runs, settings |
+| `web/public.py`, `web/static/public/` | The public app: ask, search |
+| `web/common.py`, `web/static/shared/` | What both share: request checks, start-up, styles, book viewer (standard library HTTP server + plain HTML/JS) |
 
 Requires Python 3.11+ and the Darkline CLI (`darkline`) on `PATH`. No Python packages.

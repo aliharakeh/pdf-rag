@@ -1,0 +1,133 @@
+"""Public app: ask questions and search the books. Reads content.db, changes nothing.
+
+    python web/public.py [--port 8765] [--no-browser]
+
+Only what is in content.db can be seen here. Models come from config.json and the API key from
+OPENROUTER_API_KEY, both shared with the admin app (web/admin.py). Listens on 127.0.0.1 only.
+"""
+
+from __future__ import annotations
+
+import json
+from http import HTTPStatus
+
+from common import BaseHandler, Dirs, serve  # first: makes `pipeline` importable
+
+from pipeline import answer, apikey, models, search
+from pipeline.config import load_config
+from pipeline.db import summarize
+
+
+def db_meta() -> dict:
+    return (summarize(Dirs.db()) or {}).get("meta") or {}
+
+
+def query_format(meta: dict) -> str | None:
+    """The query wrapper content.db was built for (older databases: derived from the registry)."""
+    if meta.get("query_format"):
+        return meta["query_format"]
+    if meta.get("embedding_model"):
+        fmt = models.query_format(meta["embedding_model"], load_config()["embed"]["query_instruction"])
+        return None if fmt == "{text}" else fmt
+    return None
+
+
+def book_rows() -> list[dict]:
+    """The books in content.db. The PDF itself may have been removed from input/ since."""
+    rows = []
+    for b in search.books(Dirs.db()) if Dirs.db().exists() else []:
+        is_text = b["file_name"].lower().endswith(".txt")
+        rows.append(b | {"kind": "text" if is_text else "pdf",
+                         "has_pdf": not is_text and (Dirs.input / b["file_name"]).is_file()})
+    return rows
+
+
+def get_book(book_id: str) -> dict:
+    for book in book_rows():
+        if book["id"] == book_id:
+            return book
+    raise LookupError(f"no book named {book_id!r}")
+
+
+class Handler(BaseHandler):
+    app = "public"
+
+    def api_get(self, parts: list[str], query: dict) -> bool:
+        if parts == ["api", "info"]:
+            meta = db_meta()
+            cfg = load_config()["answer"]
+            return self._json({
+                "books": [{k: b[k] for k in ("id", "title", "kind", "has_pdf")} for b in book_rows()],
+                "answer": {k: cfg[k] for k in ("model", "mode", "k", "reasoning")},
+                "meta": {k: meta.get(k) for k in ("embedding_model", "embedding_dims")} if meta else None,
+                "query_format": query_format(meta),
+            })
+        if len(parts) == 4 and parts[:2] == ["api", "books"]:
+            book = get_book(parts[2])
+            if parts[3] == "pages":
+                return self._json(search.pages(Dirs.db(), book["id"]))
+            if parts[3] == "pdf" and book["has_pdf"]:
+                return self._file(Dirs.input / book["file_name"], "application/pdf")
+        return False
+
+    def api_post(self, parts: list[str], body: dict) -> bool:
+        if parts not in (["api", "search"], ["api", "ask"]):
+            return False
+        if not Dirs.db().exists():
+            raise ValueError("there are no books to search yet")
+        return self._search(body) if parts[1] == "search" else self._ask(body)
+
+    # -- POST /api/search {query, book, mode, k, use_query_format}
+    def _search(self, body: dict) -> bool:
+        fmt = query_format(db_meta()) if body.get("use_query_format", True) else None
+        try:
+            return self._json(search.search(
+                Dirs.db(), str(body.get("query", "")), body.get("book") or None,
+                str(body.get("mode", "hybrid")), max(1, min(50, int(body.get("k", 10)))),
+                load_config()["embed"]["base_url"], apikey.get_api_key(), fmt,
+            ))
+        except search.EmbedError as e:
+            return self._error(HTTPStatus.BAD_GATEWAY, str(e))
+
+    # -- POST /api/ask {question, book}: retrieve → augment → generate, streamed as NDJSON events
+    def _ask(self, body: dict) -> bool:
+        question = str(body.get("question", "")).strip()
+        if not question:
+            raise ValueError("empty question")
+        if len(question) > 4000:
+            raise ValueError("question too long (4000 characters at most)")
+        settings = answer.AnswerSettings.from_config(load_config())
+        events = answer.ask(Dirs.db(), question, body.get("book") or None, settings,
+                            apikey.get_api_key(), query_format(db_meta()))
+        try:
+            first = next(events)  # retrieval problems are plain JSON errors, before the stream starts
+        except (search.EmbedError, answer.AnswerError) as e:
+            return self._error(HTTPStatus.BAD_GATEWAY, str(e))
+
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+
+        def send(event: dict) -> None:
+            self.wfile.write((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8"))
+            self.wfile.flush()
+
+        try:
+            send(first | {"settings": {k: getattr(settings, k) for k in ("model", "k", "max_context_chars", "reasoning")}})
+            try:
+                for event in events:
+                    send(event)
+            except (answer.AnswerError, ValueError) as e:
+                send({"type": "error", "error": str(e)})
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass  # the page stopped reading (Stop button): drop the upstream request too
+        finally:
+            events.close()
+        return True
+
+
+if __name__ == "__main__":
+    serve(Handler, "public", 8765)

@@ -1,6 +1,6 @@
-"""Pipeline settings, stored in config.json.
+"""Settings for the admin app, the public app and the command line, stored in config.json.
 
-The web UI may change only the UI_SECTIONS. Models, endpoints and everything else about API usage
+The admin app may change only the UI_SECTIONS. Models, endpoints and everything else about API usage
 is edited by hand in the file: the API key is sent to embed.base_url, so a browser must never set it.
 """
 
@@ -117,7 +117,7 @@ def load_config(path: Path = CONFIG_PATH) -> dict:
 
 
 def save_ui_config(changes: dict, path: Path = CONFIG_PATH) -> None:
-    """Save the sections the web UI may edit; the rest of config.json is kept as it is."""
+    """Save the sections the admin app may edit; the rest of config.json is kept as it is."""
     if not isinstance(changes, dict) or not all(isinstance(v, dict) for v in changes.values()):
         raise ValueError("settings must be an object of sections")
     refused = sorted(set(changes) - set(UI_SECTIONS))

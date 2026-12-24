@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f5f6fa" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0d0f14" media="(prefers-color-scheme: dark)">
+  <title>pdf-rag</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <!-- Icons (decorative: every use is aria-hidden) -->
+  <svg xmlns="http://www.w3.org/2000/svg" hidden>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/><path d="M8.5 11h7M8.5 14h4"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+  </svg>
+
+  <div class="app">
+    <!-- Sidebar: brand, primary navigation, live status -->
+    <aside class="sidebar">
+      <a class="brand" href="#ask">
+        <span class="brand-mark" aria-hidden="true"><svg class="icon"><use href="#i-file"/></svg></span>
+        <span>pdf-rag</span>
+      </a>
+      <!-- Phones: the current tab's name, in place of the brand and the page heading (which stays for screen readers). -->
+      <span id="bar-title" class="bar-title" aria-hidden="true"></span>
+      <nav class="nav" aria-label="Sections">
+        <ul>
+          <li><a href="#ask" data-view="ask">
+            <svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg><span>Ask <span class="nav-sub">RAG</span></span></a></li>
+          <li><a href="#search" data-view="search">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span>Search</span></a></li>
+        </ul>
+      </nav>
+    </aside>
+
+    <main class="content">
+      <!-- ============================================================ Search -->
+      <section id="view-search" class="view" aria-labelledby="search-title" hidden>
+        <header class="page-head">
+          <div>
+            <h1 id="search-title" tabindex="-1">Search</h1>
+            <p class="lede">Find passages in <code>content.db</code> by meaning (embeddings), by exact words, or both.</p>
+          </div>
+          <span id="search-meta" class="pill"></span>
+        </header>
+
+        <form id="search-form" class="card search-card" role="search">
+          <div class="searchbar">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+            <input name="query" type="search" enterkeyhint="search" dir="auto" required autocomplete="off" aria-label="Query"
+                   placeholder="اكتب سؤالًا أو كلمات من الكتاب…">
+            <button type="submit" class="primary"><svg class="icon phone-only" aria-hidden="true"><use href="#i-search"/></svg><span class="btn-text">Search</span></button>
+          </div>
+          <div class="filters">
+            <fieldset class="segmented">
+              <legend class="visually-hidden">Search mode</legend>
+              <label title="Meaning (embeddings) and keywords merged with RRF"><input type="radio" name="mode" value="hybrid" checked><span>Hybrid</span></label>
+              <label title="Embedding search: compares the meaning of the query and the chunks (cosine)"><input type="radio" name="mode" value="semantic"><span>Semantic</span></label>
+              <label title="Normal full-text search (FTS5): matches the words themselves"><input type="radio" name="mode" value="keyword"><span>Keyword</span></label>
+            </fieldset>
+            <details class="fold" id="filter-fold">
+            <summary><span class="visually-hidden">Filters: </span><span id="filter-summary">All books · 10 results</span></summary>
+            <div class="filter-fields">
+            <label class="field">Book
+              <select name="book"><option value="">All books</option></select>
+            </label>
+            <label class="field">Results
+              <select name="k">
+                <option>5</option>
+                <option selected>10</option>
+                <option>20</option>
+              </select>
+            </label>
+            <label class="check" title="Wrap the query the way the model expects (Qwen3 instruction, e5 'query:'). Turn off to compare.">
+              <input type="checkbox" name="use_query_format" checked> Query prefix
+            </label>
+            </div>
+            </details>
+          </div>
+          <p id="mode-help" class="hint"></p>
+        </form>
+
+        <p id="search-info" class="info" role="status"></p>
+        <div id="search-results" class="results"></div>
+        <p class="hint">Same Arabic normalization as the chunks, the model recorded in the database, vectors compared by cosine,
+          keyword search with FTS5.</p>
+      </section>
+
+      <!-- ============================================================ Ask (RAG) -->
+      <section id="view-ask" class="view" aria-labelledby="ask-title">
+        <header class="page-head">
+          <div>
+            <h1 id="ask-title" tabindex="-1">Ask the books</h1>
+            <p class="lede">Retrieve the best passages, hand them to the answer model, get an answer that cites them.</p>
+          </div>
+          <span id="ask-meta" class="pill"></span>
+        </header>
+
+        <p id="not-ready" class="info" role="status" hidden>There are no books to ask about yet.</p>
+
+        <form id="ask-form" class="card composer">
+          <textarea name="question" dir="auto" rows="3" required aria-label="Question" placeholder="اكتب سؤالك عن الكتاب…"></textarea>
+          <div class="composer-bar">
+            <label class="field inline-field"><span class="field-name">Book</span>
+              <select name="book"><option value="">All books</option></select>
+            </label>
+            <span class="hint kbd-hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> to send</span>
+            <button type="button" id="ask-stop" class="danger" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg> Stop</button>
+            <button type="submit" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg> <span class="btn-text">Ask</span></button>
+          </div>
+        </form>
+
+        <p id="ask-info" class="info" role="status"></p>
+
+        <div class="ask-grid">
+          <div class="ask-main">
+            <!-- Phones: the question moves up here when sent; tapping it puts it back in the box. -->
+            <button type="button" id="ask-question" class="question" title="Edit this question" hidden><span dir="auto"></span></button>
+            <ol id="ask-empty" class="steps">
+              <li><strong>Retrieve</strong><span>Hybrid search over content.db finds the best chunks.</span></li>
+              <li><strong>Augment</strong><span>Those chunks go into the prompt as numbered sources.</span></li>
+              <li><strong>Generate</strong><span>The model answers from those sources only, citing [1], [2]…</span></li>
+            </ol>
+            <article id="answer" class="answer" dir="auto" aria-live="polite" hidden></article>
+          </div>
+          <aside id="ask-sources" class="sources" aria-label="Sources"></aside>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+
+  <!-- Phones: a cited source, opened as a bottom sheet so the answer keeps its place -->
+  <dialog id="source-sheet" class="sheet" aria-labelledby="sheet-title" closedby="any">
+    <div class="sheet-head">
+      <h2 id="sheet-title"></h2>
+      <form method="dialog"><button autofocus>Close</button></form>
+    </div>
+    <div id="sheet-body" class="sheet-body" tabindex="0" role="region" aria-labelledby="sheet-title"></div>
+    <button type="button" id="sheet-open" class="primary">View page</button>
+  </dialog>
+
+  <!-- Book viewer -->
+  <dialog id="viewer" aria-labelledby="viewer-title" class="viewer" closedby="any">
+    <div class="viewer-head">
+      <h2 id="viewer-title" dir="auto"></h2>
+      <a id="viewer-open-pdf" class="button open-pdf" target="_blank" rel="noopener">Open PDF</a>
+      <form method="dialog"><button aria-label="Close viewer">Close</button></form>
+    </div>
+    <div class="viewer-body">
+      <iframe id="viewer-pdf" title="PDF"></iframe>
+      <div id="viewer-list" class="viewer-list" role="region" aria-labelledby="viewer-title" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

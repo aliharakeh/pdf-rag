@@ -132,7 +132,7 @@ def build_database(db_path: Path, books: list[BookRows], meta: dict[str, str | N
 
 
 def summarize(db_path: Path) -> dict | None:
-    """What an existing content.db holds (for the web UI)."""
+    """What an existing content.db holds (for the web apps)."""
     if not db_path.exists():
         return None
     con = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)

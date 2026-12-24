@@ -1,7 +1,7 @@
-/* pdf-rag web UI, mobile first: the base styles are the phone layout (bottom tab bar, stacked cards,
+/* pdf-rag, admin and public pages, mobile first: the base styles are the phone layout (bottom tab bar, stacked cards,
    44px touch targets); the wide-screen block adds the desktop sidebar layout. A phone on its side is wide but
    short, so it keeps the phone layout.
-   Colors follow the system scheme unless Settings → Appearance pins one (the choice is reflected in
+   Colors follow the system scheme unless the admin page's Settings → Appearance pins one (the choice is reflected in
    <meta name="color-scheme">, mapped back to CSS below). */
 :root {
   color-scheme: light dark;
@@ -120,7 +120,7 @@ kbd {
   backdrop-filter: blur(12px);
   border-block-start: 1px solid var(--border);
 }
-.nav ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); }
+.nav ul { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
 .nav a {
   position: relative;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
@@ -692,7 +692,7 @@ dialog.viewer[open] { display: grid; grid-template-rows: auto 1fr; }
   }
   .brand { margin-inline-end: 0; padding: 4px 8px; }
   .nav { position: static; padding: 0; background: none; backdrop-filter: none; border: 0; }
-  .nav ul { display: grid; grid-template-columns: none; gap: 2px; }
+  .nav ul { grid-auto-flow: row; gap: 2px; }
   .nav a {
     flex-direction: row; justify-content: flex-start; gap: 11px;
     min-block-size: 0; padding: 9px 12px;
@@ -778,6 +778,7 @@ dialog.viewer[open] { display: grid; grid-template-rows: auto 1fr; }
 
   /* One slim title bar instead of brand + heading + description. */
   .sidebar { padding-block: max(4px, env(safe-area-inset-top, 0px)) 4px; }
+  .bar-title { line-height: var(--target); } /* same bar height with or without the status button */
   .brand { display: none; }
   .bar-title { display: block; margin-inline-end: auto; font-size: 1.2rem; font-weight: 700; letter-spacing: -0.01em; }
   .status-button { border-color: transparent; background: none; }

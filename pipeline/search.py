@@ -1,4 +1,4 @@
-"""Search content.db: semantic, keyword and hybrid (used by the web UI's Try search).
+"""Search content.db: semantic, keyword and hybrid (used by the public app and ask.py).
 
 1. Normalize the query with the same rules as the chunks (normalize.py, ar-v2). For the embedded
    query, diacritics are removed only if meta.strip_diacritics is "1" (or absent: older databases).
@@ -68,14 +68,24 @@ def books(db_path: Path) -> list[dict]:
     con = _connect(db_path)
     try:
         return [
-            {"id": doc_id, "title": title, "pages": pages, "chunks": chunks, "vectors": vecs}
-            for doc_id, title, pages, chunks, vecs in con.execute(
-                "SELECT d.id, d.title, d.page_count,"
+            {"id": doc_id, "title": title, "file_name": file_name, "pages": pages, "chunks": chunks, "vectors": vecs}
+            for doc_id, title, file_name, pages, chunks, vecs in con.execute(
+                "SELECT d.id, d.title, d.file_name, d.page_count,"
                 " (SELECT count(*) FROM chunks c WHERE c.doc_id = d.id),"
                 " (SELECT count(*) FROM chunks c JOIN chunk_vecs v ON v.chunk_id = c.id WHERE c.doc_id = d.id)"
                 " FROM documents d ORDER BY d.title"
             )
         ]
+    finally:
+        con.close()
+
+
+def pages(db_path: Path, book: str) -> list[dict]:
+    """The full text of a book, page by page."""
+    con = _connect(db_path)
+    try:
+        return [{"page": page, "text": text} for page, text in
+                con.execute("SELECT page, text FROM pages WHERE doc_id = ? ORDER BY page", (book,))]
     finally:
         con.close()
 
