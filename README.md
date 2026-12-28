@@ -85,7 +85,16 @@ Then add each in the central-auth dashboard, **Apps**, **Add an app**: a name, a
 | `manager` | the same | Also replace and delete books, change settings |
 | none | no access | no access |
 
-Auth admins, and the app administrators of an app, have every role in it. The server checks the role on every
+central-auth shows a hint with every role. Its usual hints are general, so give each app its own: in the
+dashboard, open the app's **People and roles**, then the role, and paste:
+
+| Role | Hint for the public app | Hint for the admin app |
+|---|---|---|
+| Viewer | Can ask questions, search and read all books. | Can look at the books, their status and the settings. Cannot change anything. |
+| Editor | Can ask questions, search and read all books. | Can look, add PDFs and texts, and run or stop the processing. Cannot delete books or change settings. |
+| Manager | Can ask questions, search and read all books. | Can add, replace and delete books, run the processing, and change the settings. |
+
+System admins, and the app admins of an app, have every role in it. The server checks the role on every
 request, and the page leaves out what the user may not do. With `--login`, requests that name no user are
 refused. Every program on the server can still reach the ports directly and claim to be anyone, so run only
 programs you trust there.
