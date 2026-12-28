@@ -8,9 +8,11 @@ another site cannot send to these servers without CORS.
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import mimetypes
 import os
+import re
 import shutil
 import sys
 import threading
@@ -27,6 +29,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 HOST = "127.0.0.1"
 # Not from the system: Windows can map .js to text/plain, which browsers refuse for modules.
 CONTENT_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+PREFIX_RE = re.compile(r"/[A-Za-z0-9_-]+")
 
 
 class Dirs:
@@ -78,6 +81,25 @@ class BaseHandler(BaseHTTPRequestHandler):
             shutil.copyfileobj(f, self.wfile)
         return True
 
+    def _app_prefix(self) -> str:
+        """The path NGINX mounts this app under, e.g. "/pdf-rag"; empty at the root."""
+        prefix = (self.headers.get("X-Forwarded-Prefix") or "").strip()
+        return prefix if PREFIX_RE.fullmatch(prefix) else ""
+
+    def _html(self, path: Path) -> bool:
+        """An HTML page, told the path it is served under so its links keep working there."""
+        base = html.escape(self._app_prefix() + "/", quote=True)
+        text = path.read_text(encoding="utf-8").replace(
+            "<head>", f'<head>\n  <meta name="app-base" content="{base}">', 1)
+        body = text.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+        return True
+
     def _body_json(self) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
         if not 0 <= length <= self.max_json:
@@ -112,7 +134,7 @@ class BaseHandler(BaseHTTPRequestHandler):
         parts, query = self._route()
         try:
             if not parts or parts == ["index.html"]:
-                self._file(STATIC_DIR / self.app / "index.html", "text/html; charset=utf-8")
+                self._html(STATIC_DIR / self.app / "index.html")
                 return
             if parts[0] == "static" and len(parts) == 2:
                 # Match real file names: a decoded "../" or drive path must never reach the file system.

@@ -1,5 +1,5 @@
 // pdf-rag admin page: books, pipeline and settings. Talks to web/admin.py.
-import { $, api, el, icon, initShell, isText, money, openViewer, wideLayout } from "/static/common.js";
+import { $, api, appUrl, el, icon, initShell, isText, money, openViewer, wideLayout } from "./common.js";
 
 const state = { books: [], selected: new Set(), config: null, logNext: 0, runId: 0, running: false, polling: null };
 
@@ -283,7 +283,7 @@ async function uploadFiles(files) {
   let added = 0;
   for (const file of pdfs) {
     status.textContent = `Uploading ${file.name} (${formatBytes(file.size)})…`;
-    const send = (overwrite) => fetch(`/api/upload?name=${encodeURIComponent(file.name)}&overwrite=${overwrite ? 1 : 0}`, {
+    const send = (overwrite) => fetch(appUrl(`/api/upload?name=${encodeURIComponent(file.name)}&overwrite=${overwrite ? 1 : 0}`), {
       method: "PUT", headers: { "X-PDF-RAG": "1", "Content-Type": "application/pdf" }, body: file,
     });
     let res = await send(false);

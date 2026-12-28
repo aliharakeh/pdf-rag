@@ -3,13 +3,17 @@ export const $ = (sel) => document.querySelector(sel);
 
 // ---------------------------------------------------------------- API
 
+// Where this page is mounted: "/pdf-rag" behind the login's path, or "" at the root.
+const base = (document.querySelector('meta[name="app-base"]')?.content || "/").replace(/\/+$/, "");
+export const appUrl = (path) => base + "/" + path.replace(/^\/+/, "");
+
 export async function api(method, path, body) {
   const init = { method, headers: { "X-PDF-RAG": "1" } };
   if (body !== undefined) {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
-  const res = await fetch(path, init);
+  const res = await fetch(appUrl(path), init);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status });
   return data;
@@ -88,7 +92,7 @@ const hasChunksTab = !!$("#tab-chunks");
 // Wide screens show the PDF beside the text. Phones (most mobile browsers can't render a PDF in a frame)
 // show the text full screen, and "Show in PDF" / "Open PDF" open the PDF in the browser's own viewer.
 export const wideLayout = matchMedia("(width >= 860px) and (height >= 500px)"); // same query as style.css
-const pdfUrl = (id, page) => bookUrl(id, "pdf") + (page ? `#page=${page}` : "");
+const pdfUrl = (id, page) => appUrl(bookUrl(id, "pdf")) + (page ? `#page=${page}` : "");
 
 export async function openViewer(b, page) {
   viewer.book = b;
