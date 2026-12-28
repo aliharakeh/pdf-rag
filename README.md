@@ -54,13 +54,43 @@ shows only books that are in `content.db`. Anyone who can open it can read those
 ### Access
 
 Both apps listen on 127.0.0.1 only, and there is no option to change that: on a PC or a VPS, only that
-machine can open them. They also refuse requests made under any host name but `127.0.0.1` or
-`localhost`. There is no login, so do not put a public reverse proxy in front of them. To open them from another
-device, use an SSH tunnel to the machine, then the same addresses:
+machine can open them. They have no login of their own. To open them from elsewhere, put them behind
+[central-auth](#behind-central-auth), never behind a plain public reverse proxy. Started without
+`--login`, they refuse requests made under any host name but `127.0.0.1` or `localhost`.
+
+For yourself alone, an SSH tunnel to the machine also works, with the same addresses:
 
 ```
 ssh -L 8765:127.0.0.1:8765 -L 8766:127.0.0.1:8766 user@server
 ```
+
+### Behind central-auth
+
+[central-auth](https://github.com/aliharakeh/central-auth) and NGINX sign people in and tell the apps who
+they are and which roles they have. On the server, start the apps with `--login`:
+
+```
+python web/public.py --login
+python web/admin.py --login
+```
+
+Then add each in the central-auth dashboard, **Apps**, **Add an app**: a name, and the local address `8765` or
+`8766`. They work below a path (`/pdf-rag`) and on a hostname of their own. PDFs over 100 MB need a higher
+"Largest upload" there. The two are separate apps in the dashboard, so everyone gets their own roles in each:
+
+| Role | Public app | Admin app |
+|---|---|---|
+| `viewer`, or any other role | Ask, search, read the books | Look at books, status and settings |
+| `editor` | the same | Also add PDFs and texts, run and stop the pipeline |
+| `manager` | the same | Also replace and delete books, change settings |
+| none | no access | no access |
+
+Auth admins, and the app administrators of an app, have every role in it. The server checks the role on every
+request, and the page leaves out what the user may not do. With `--login`, requests that name no user are
+refused. Every program on the server can still reach the ports directly and claim to be anyone, so run only
+programs you trust there.
+
+Tests: `python -m unittest discover tests`
 
 ### Pages
 
@@ -255,6 +285,6 @@ with `WHERE doc_id = ?` (or all books without it).
 | `pipeline/config.py`, `pipeline/apikey.py` | `config.json` and the API key |
 | `web/admin.py`, `web/static/admin/` | The admin app: books, pipeline runs, settings |
 | `web/public.py`, `web/static/public/` | The public app: ask, search |
-| `web/common.py`, `web/static/shared/` | What both share: request checks, start-up, styles, book viewer (standard library HTTP server + plain HTML/JS) |
+| `web/common.py`, `web/static/shared/` | What both share: request checks, users and roles, start-up, styles, book viewer (standard library HTTP server + plain HTML/JS) |
 
 Requires Python 3.11+ and the Darkline CLI (`darkline`) on `PATH`. No Python packages.

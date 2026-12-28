@@ -1,6 +1,8 @@
 """What the admin and public servers share: request checks, static files, JSON, start-up.
 
-Both listen on 127.0.0.1 only: there is no login, so nothing outside this machine may reach them.
+Both listen on 127.0.0.1 only. On a PC there is no login, and whoever uses the machine may do everything.
+On a server, central-auth and NGINX stand in front (--login): NGINX lets only signed-in people through and
+names the user and their roles in X-Auth-* headers, which replace anything the browser sent.
 Requests that change anything or cost money must carry the X-PDF-RAG header, which a page from
 another site cannot send to these servers without CORS.
 """
@@ -44,6 +46,9 @@ class Dirs:
 
 class BaseHandler(BaseHTTPRequestHandler):
     server_version = "pdf-rag"
+    login = False        # --login: every request must come through central-auth
+    # What needs a role, and the roles that allow it. Anything not listed is open to all who can open the app.
+    permissions: dict[str, tuple[str, ...]] = {}
     app = ""             # the app's own folder in web/static/
     max_json = 100_000   # bytes in a JSON request body
 
@@ -53,6 +58,22 @@ class BaseHandler(BaseHTTPRequestHandler):
 
     def api_post(self, parts: list[str], body: dict) -> bool:
         return False
+
+    # -- who is asking (central-auth)
+    def _user(self) -> str:
+        """The signed-in user; empty when the app is used directly on this machine."""
+        return (self.headers.get("X-Auth-User") or "").strip()
+
+    def _can(self, permission: str) -> bool:
+        if not self.login and not self._user():
+            return True
+        names = ",".join(self.headers.get(h) or "" for h in ("X-Auth-General-Roles", "X-Auth-App-Roles"))
+        roles = {name.strip() for name in names.split(",")}
+        return not roles.isdisjoint(self.permissions[permission])
+
+    def _require(self, permission: str) -> None:
+        if not self._can(permission):
+            raise PermissionError(f"this needs the role {' or '.join(self.permissions[permission])}")
 
     # -- helpers
     def _json(self, data, status: int = 200) -> bool:
@@ -87,10 +108,14 @@ class BaseHandler(BaseHTTPRequestHandler):
         return prefix if PREFIX_RE.fullmatch(prefix) else ""
 
     def _html(self, path: Path) -> bool:
-        """An HTML page, told the path it is served under so its links keep working there."""
-        base = html.escape(self._app_prefix() + "/", quote=True)
-        text = path.read_text(encoding="utf-8").replace(
-            "<head>", f'<head>\n  <meta name="app-base" content="{base}">', 1)
+        """An HTML page, told the path it is served under (so its links keep working there), who is
+        signed in and what they may do. The server checks every request again."""
+        meta = {"app-base": self._app_prefix() + "/"}
+        if self._user():
+            meta["app-user"] = self._user()
+            meta["app-can"] = " ".join(p for p in self.permissions if self._can(p))
+        tags = "".join(f'\n  <meta name="{k}" content="{html.escape(v, quote=True)}">' for k, v in meta.items())
+        text = path.read_text(encoding="utf-8").replace("<head>", "<head>" + tags, 1)
         body = text.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -110,10 +135,15 @@ class BaseHandler(BaseHTTPRequestHandler):
         return body
 
     def _allowed(self, mutating: bool) -> bool:
-        host = (self.headers.get("Host") or "").split(":")[0]
-        if host not in ("127.0.0.1", "localhost"):
-            self._error(HTTPStatus.FORBIDDEN, "bad host")
-            return False
+        if self.login:  # NGINX has checked the host name and the session
+            if not self._user():
+                self._error(HTTPStatus.FORBIDDEN, "not signed in: open this app through its login address")
+                return False
+        else:
+            host = (self.headers.get("Host") or "").split(":")[0]
+            if host not in ("127.0.0.1", "localhost"):
+                self._error(HTTPStatus.FORBIDDEN, "bad host: behind central-auth, start this app with --login")
+                return False
         if mutating and self.headers.get("X-PDF-RAG") != "1":
             self._error(HTTPStatus.FORBIDDEN, "missing X-PDF-RAG header")
             return False
@@ -158,6 +188,8 @@ class BaseHandler(BaseHTTPRequestHandler):
         try:
             if not self.api_post(parts, self._body_json()):
                 self._error(HTTPStatus.NOT_FOUND, "not found")
+        except PermissionError as e:
+            self._error(HTTPStatus.FORBIDDEN, str(e))
         except LookupError as e:
             self._error(HTTPStatus.NOT_FOUND, str(e))
         except RuntimeError as e:
@@ -176,9 +208,12 @@ def serve(handler: type[BaseHandler], name: str, default_port: int) -> None:
     parser = argparse.ArgumentParser(description=f"pdf-rag {name} app")
     parser.add_argument("--port", type=int, default=default_port)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--login", action="store_true",
+                        help="behind central-auth: refuse requests that do not name a signed-in user, and check roles")
     parser.add_argument("--input", type=Path, default=Dirs.input, help="folder of books, .pdf or .txt (default: input/)")
     parser.add_argument("--output", type=Path, default=Dirs.output, help="output folder (default: output/)")
     args = parser.parse_args()
+    handler.login = args.login
     Dirs.input, Dirs.output = args.input.resolve(), args.output.resolve()
     for folder in (Dirs.input, Dirs.output):
         folder.mkdir(parents=True, exist_ok=True)
@@ -189,8 +224,8 @@ def serve(handler: type[BaseHandler], name: str, default_port: int) -> None:
     except OSError as e:
         sys.exit(f"cannot listen on {HOST}:{args.port}: {e}")
     url = f"http://{HOST}:{args.port}/"
-    print(f"pdf-rag {name}: {url}  (this machine only, Ctrl+C to stop)", flush=True)
-    if not args.no_browser:
+    print(f"pdf-rag {name}: {url}  ({'behind central-auth' if args.login else 'this machine only'}, Ctrl+C to stop)", flush=True)
+    if not args.no_browser and not args.login:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     try:
         server.serve_forever()

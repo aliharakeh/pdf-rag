@@ -1,5 +1,5 @@
 // pdf-rag public page: ask and search. Talks to web/public.py.
-import { $, api, appUrl, closeKeyboard, el, initShell, isText, money, openViewer, pageLabel, wideLayout } from "./common.js";
+import { $, api, closeKeyboard, el, initShell, isText, money, openViewer, pageLabel, send, wideLayout } from "./common.js";
 
 const state = { books: [] }; // the books in content.db
 
@@ -311,7 +311,7 @@ async function askQuestion(event) {
   };
 
   try {
-    const res = await fetch(appUrl("/api/ask"), {
+    const res = await send("/api/ask", {
       method: "POST", signal: controller.signal,
       headers: { "X-PDF-RAG": "1", "Content-Type": "application/json" },
       body: JSON.stringify({ question, book: f.book.value || null }),

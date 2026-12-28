@@ -1,9 +1,10 @@
 """Public app: ask questions and search the books. Reads content.db, changes nothing.
 
-    python web/public.py [--port 8765] [--no-browser]
+    python web/public.py [--port 8765] [--no-browser] [--login]
 
 Only what is in content.db can be seen here. Models come from config.json and the API key from
 OPENROUTER_API_KEY, both shared with the admin app (web/admin.py). Listens on 127.0.0.1 only.
+Behind central-auth (--login), every role in this app opens all of it.
 """
 
 from __future__ import annotations

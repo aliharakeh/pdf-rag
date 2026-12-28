@@ -4,8 +4,21 @@ export const $ = (sel) => document.querySelector(sel);
 // ---------------------------------------------------------------- API
 
 // Where this page is mounted: "/pdf-rag" behind the login's path, or "" at the root.
-const base = (document.querySelector('meta[name="app-base"]')?.content || "/").replace(/\/+$/, "");
+const meta = (name) => document.querySelector(`meta[name="${name}"]`)?.content;
+const base = (meta("app-base") || "/").replace(/\/+$/, "");
 export const appUrl = (path) => base + "/" + path.replace(/^\/+/, "");
+
+// Behind central-auth: who is signed in, and what they may do. Without a login everything is allowed.
+// This only decides what the page offers; the server checks every request.
+const user = meta("app-user");
+export const can = (permission) => !user || (meta("app-can") ?? "").split(" ").includes(permission);
+
+// Like fetch, for this app's API. A 401 means the login has expired: loading the page again leads to it.
+export async function send(path, init) {
+  const res = await fetch(appUrl(path), init);
+  if (res.status === 401 && user) location.reload();
+  return res;
+}
 
 export async function api(method, path, body) {
   const init = { method, headers: { "X-PDF-RAG": "1" } };
@@ -13,7 +26,7 @@ export async function api(method, path, body) {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
-  const res = await fetch(appUrl(path), init);
+  const res = await send(path, init);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status });
   return data;
@@ -166,6 +179,9 @@ function route(views, fallback, onView, moveFocus) {
 
 // views: {name: title}, one <section id="view-name"> each; fallback: the default one.
 export function initShell(views, fallback, onView) {
+  if (user) $(".sidebar").append(el("div", { class: "account" },
+    el("bdi", { title: "Signed in" }, user), el("a", { href: "/.auth/logout" }, "Sign out")));
+
   const syncFolds = () => { for (const fold of document.querySelectorAll(".fold")) fold.open = wideLayout.matches; };
   syncFolds();
   wideLayout.addEventListener("change", syncFolds);

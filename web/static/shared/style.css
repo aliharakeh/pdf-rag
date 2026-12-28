@@ -111,6 +111,11 @@ kbd {
 }
 .brand-mark .icon { inline-size: 18px; block-size: 18px; }
 
+/* Behind central-auth: who is signed in */
+.account { display: flex; align-items: center; gap: 10px; min-inline-size: 0; font-size: 0.85rem; color: var(--muted); }
+.account bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-inline-size: 9em; }
+.account a { display: grid; align-items: center; min-block-size: var(--target); white-space: nowrap; color: var(--accent); }
+
 /* Bottom tab bar */
 .nav {
   position: fixed; inset-inline: 0; inset-block-end: 0; z-index: 10;
@@ -719,6 +724,9 @@ dialog.viewer[open] { display: grid; grid-template-rows: auto 1fr; }
   .nav-pulse { inline-size: 8px; block-size: 8px; }
   .nav a.dirty::after { inline-size: 8px; block-size: 8px; }
 
+  .account { justify-content: space-between; margin-block-start: auto; padding: 0 10px; border-block-start: 1px solid var(--border); }
+  .account bdi { max-inline-size: none; }
+  .status-list ~ .account { margin-block-start: 0; } /* the status list is at the bottom already */
   .status-button { display: none; }
   .status-list:not([popover]) { margin-block-start: auto; display: grid; gap: 2px; } /* app.js removes the popover attribute here */
   .status { min-block-size: 0; font-size: 0.8rem; padding: 7px 10px; gap: 9px; }

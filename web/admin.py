@@ -1,9 +1,10 @@
 """Admin app: add/remove books (PDFs, pasted texts), run the embedding pipeline, edit its settings.
 
-    python web/admin.py [--port 8766] [--no-browser]
+    python web/admin.py [--port 8766] [--no-browser] [--login]
 
 Models come from config.json and the API key from OPENROUTER_API_KEY, both shared with the public
-app (web/public.py), which asks and searches. No login: listens on 127.0.0.1 only.
+app (web/public.py), which asks and searches. Listens on 127.0.0.1 only. Behind central-auth (--login), roles
+decide what a user may do: see Handler.permissions.
 """
 
 from __future__ import annotations
@@ -179,6 +180,10 @@ def get_book(book_id: str) -> Book:
 
 class Handler(BaseHandler):
     app = "admin"
+    permissions = {
+        "edit": ("editor", "manager"),  # add books and texts, run the pipeline
+        "manage": ("manager",),         # delete or replace books, change settings
+    }
     max_json = 5_000_000  # the largest is a pasted text
 
     def api_get(self, parts: list[str], query: dict) -> bool:
@@ -198,6 +203,7 @@ class Handler(BaseHandler):
         return False
 
     def api_post(self, parts: list[str], body: dict) -> bool:
+        self._require("manage" if parts == ["api", "config"] or body.get("prune") else "edit")
         if parts == ["api", "run"]:
             args: list[str] = []
             books = body.get("books") or []
@@ -220,6 +226,13 @@ class Handler(BaseHandler):
             return self._json({"ok": True})
         return False
 
+    def _refuse_upload(self, status: int, message: str) -> bool:
+        """Read the file before answering: NGINX turns an answer that comes earlier into a 502."""
+        remaining = min(int(self.headers.get("Content-Length") or 0), MAX_UPLOAD)
+        while remaining > 0 and (block := self.rfile.read(min(1 << 20, remaining))):
+            remaining -= len(block)
+        return self._error(status, message)
+
     # -- PUT /api/upload?name=X.pdf&overwrite=1   (raw PDF bytes as the body)
     def do_PUT(self) -> None:
         if not self._allowed(True):
@@ -227,21 +240,25 @@ class Handler(BaseHandler):
         parts, query = self._route()
         if parts != ["api", "upload"]:
             return self._error(HTTPStatus.NOT_FOUND, "not found")
+        try:
+            self._require("manage" if query.get("overwrite") == "1" else "edit")
+        except PermissionError as e:
+            return self._refuse_upload(HTTPStatus.FORBIDDEN, str(e))
         name = query.get("name", "").strip()
         # No leading "-": build_db.py would read the book name as an option.
         if (not name.lower().endswith(".pdf") or INVALID_NAME.search(name) or name.startswith((".", "-"))
                 or name in (".pdf",) or len(name) > 200):
-            return self._error(HTTPStatus.BAD_REQUEST, f"not an acceptable PDF file name: {name!r}")
+            return self._refuse_upload(HTTPStatus.BAD_REQUEST, f"not an acceptable PDF file name: {name!r}")
         length = int(self.headers.get("Content-Length") or 0)
         if not 5 <= length <= MAX_UPLOAD:
-            return self._error(HTTPStatus.BAD_REQUEST, "empty or too large")
+            return self._refuse_upload(HTTPStatus.BAD_REQUEST, "empty or too large")
         Dirs.input.mkdir(parents=True, exist_ok=True)
         target = Dirs.input / name
         existing = [p for p in Dirs.input.iterdir() if p.name.casefold() == name.casefold()]
         if existing and query.get("overwrite") != "1":
-            return self._error(HTTPStatus.CONFLICT, f"{existing[0].name} already exists")
+            return self._refuse_upload(HTTPStatus.CONFLICT, f"{existing[0].name} already exists")
         if any(p.name.casefold() == f"{target.stem}.txt".casefold() for p in Dirs.input.iterdir()):
-            return self._error(HTTPStatus.BAD_REQUEST, f'"{target.stem}" is already a title of added texts: rename the PDF')
+            return self._refuse_upload(HTTPStatus.BAD_REQUEST, f'"{target.stem}" is already a title of added texts: rename the PDF')
         tmp = Dirs.input / (name + ".part")
         remaining, first = length, b""
         with tmp.open("wb") as f:
@@ -268,6 +285,10 @@ class Handler(BaseHandler):
         parts, _ = self._route()
         if len(parts) != 3 or parts[:2] != ["api", "books"]:
             return self._error(HTTPStatus.NOT_FOUND, "not found")
+        try:
+            self._require("manage")
+        except PermissionError as e:
+            return self._error(HTTPStatus.FORBIDDEN, str(e))
         if JOB.running:
             return self._error(HTTPStatus.CONFLICT, "wait for the current run to finish")
         try:

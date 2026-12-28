@@ -1,5 +1,5 @@
 // pdf-rag admin page: books, pipeline and settings. Talks to web/admin.py.
-import { $, api, appUrl, el, icon, initShell, isText, money, openViewer, wideLayout } from "./common.js";
+import { $, api, can, el, icon, initShell, isText, money, openViewer, send, wideLayout } from "./common.js";
 
 const state = { books: [], selected: new Set(), config: null, logNext: 0, runId: 0, running: false, polling: null };
 
@@ -162,7 +162,7 @@ function renderBooks(s) {
     const emptyPages = b.extracted ? b.pages_without_text.length : 0;
 
     tbody.append(el("tr", { dataset: { book: b.id } },
-      el("td", {}, el("label", { class: "row-check" }, check)),
+      el("td", { hidden: !can("edit") }, el("label", { class: "row-check" }, check)),
       el("td", {}, el("div", { class: "book-cell" }, el("span", { class: "book-icon" }, icon(isText(b) ? "text" : "file")),
         el("div", {},
           el("div", { class: "book-title" }, el("bdi", {}, b.id)),
@@ -179,7 +179,7 @@ function renderBooks(s) {
       el("td", { class: "actions" },
         el("button", { type: "button", class: "ghost", "aria-label": `View ${b.id}`, disabled: !b.extracted, onclick: () => openViewer(b) },
           icon("eye"), el("span", { class: "btn-label", "aria-hidden": "true" }, "View")),
-        el("button", { type: "button", class: "ghost danger", "aria-label": `Remove ${b.id}`, title: "Remove", onclick: () => removeBook(b) }, icon("trash"), el("span", { class: "narrow-only", "aria-hidden": "true" }, "Remove"))),
+        !can("manage") ? null : el("button", { type: "button", class: "ghost danger", "aria-label": `Remove ${b.id}`, title: "Remove", onclick: () => removeBook(b) }, icon("trash"), el("span", { class: "narrow-only", "aria-hidden": "true" }, "Remove"))),
     ));
   }
 
@@ -283,14 +283,14 @@ async function uploadFiles(files) {
   let added = 0;
   for (const file of pdfs) {
     status.textContent = `Uploading ${file.name} (${formatBytes(file.size)})…`;
-    const send = (overwrite) => fetch(appUrl(`/api/upload?name=${encodeURIComponent(file.name)}&overwrite=${overwrite ? 1 : 0}`), {
+    const upload = (overwrite) => send(`/api/upload?name=${encodeURIComponent(file.name)}&overwrite=${overwrite ? 1 : 0}`, {
       method: "PUT", headers: { "X-PDF-RAG": "1", "Content-Type": "application/pdf" }, body: file,
     });
-    let res = await send(false);
-    if (res.status === 409) {
+    let res = await upload(false);
+    if (res.status === 409 && can("manage")) {
       const ok = await confirmDialog("Replace book?", `"${file.name}" is already in input/. Replace it with the new file?`, "Replace");
       if (!ok) continue;
-      res = await send(true);
+      res = await upload(true);
     }
     if (res.ok) added++;
     else status.textContent = `${file.name}: ${(await res.json().catch(() => ({}))).error || res.statusText}`;
@@ -507,6 +507,10 @@ function showSettingsSection(id) {
 // ---------------------------------------------------------------- wiring
 
 function init() {
+  for (const node of document.querySelectorAll("[data-needs]")) node.hidden = !can(node.dataset.needs);
+  $("#read-only").hidden = can("edit");
+  if (!can("manage")) for (const input of $("#settings-form").querySelectorAll("#set-chunking input, #set-extraction :is(input, select)")) input.disabled = true;
+
   $("#file-input").addEventListener("change", (e) => { uploadFiles(e.target.files); e.target.value = ""; });
 
   $("#add-text").addEventListener("click", openTextDialog);
@@ -522,6 +526,7 @@ function init() {
   document.addEventListener("drop", (e) => {
     if (!e.dataTransfer?.files.length) return;
     e.preventDefault();
+    if (!can("edit")) return;
     zone.classList.remove("over");
     if ($("#view-embedding").hidden) location.hash = "embedding"; // show the upload status and the new books
     uploadFiles(e.dataTransfer.files);

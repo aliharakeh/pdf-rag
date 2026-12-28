@@ -72,13 +72,15 @@
             <h1 id="embedding-title" tabindex="-1">Embedding</h1>
             <p class="lede">Add PDFs or paste text, then extract → chunk → embed them into <code>content.db</code>.</p>
           </div>
-          <div class="head-actions">
+          <div class="head-actions" data-needs="edit">
             <button type="button" id="add-text"><svg class="icon" aria-hidden="true"><use href="#i-text"/></svg> Add text…</button>
             <label class="button primary" for="file-input">
               <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg> Add PDFs…</label>
           </div>
           <input id="file-input" type="file" accept="application/pdf,.pdf" multiple hidden>
         </header>
+
+        <p id="read-only" class="note" hidden>You can look at the books here, not change them. That needs the role <code>editor</code>.</p>
 
         <div class="stats" id="stats">
           <div class="stat"><span class="stat-label">Books</span><span class="stat-value" id="stat-books">–</span><span class="stat-sub" id="stat-pages"></span></div>
@@ -99,7 +101,7 @@
               <span id="book-pos-status" class="visually-hidden" role="status"></span>
             </div>
           </div>
-          <div id="drop-zone" class="drop-zone">
+          <div id="drop-zone" class="drop-zone" data-needs="edit">
             <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
             <p class="drop-hint">Drop PDF files anywhere on this page. Each file becomes one book, named after the file.</p>
             <p id="upload-status" class="muted" role="status"></p>
@@ -108,7 +110,7 @@
             <table id="books">
               <thead>
                 <tr>
-                  <th scope="col" class="col-check"><input type="checkbox" id="select-all" aria-label="Select all books"></th>
+                  <th scope="col" class="col-check" data-needs="edit"><input type="checkbox" id="select-all" aria-label="Select all books"></th>
                   <th scope="col">Book</th>
                   <th scope="col" class="num">Pages</th>
                   <th scope="col">Extracted</th>
@@ -130,7 +132,7 @@
             <h2 id="run-title">Pipeline</h2>
             <progress id="run-progress" aria-label="Pipeline running" hidden></progress>
           </div>
-          <div class="run-bar">
+          <div class="run-bar" data-needs="edit">
             <button type="button" id="run-all" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg> Process all &amp; build content.db</button>
             <button type="button" id="run-selected" disabled>Process selected</button>
             <button type="button" id="run-stop" class="danger" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg> Stop</button>
@@ -143,8 +145,8 @@
               </div>
             </details>
           </div>
-          <p id="estimate" class="estimate"></p>
-          <p class="hint">Process selected updates those books' folders (extract → chunk → embed) without touching content.db.
+          <p id="estimate" class="estimate" data-needs="edit"></p>
+          <p class="hint" data-needs="edit">Process selected updates those books' folders (extract → chunk → embed) without touching content.db.
             Process all also rebuilds content.db from every book. Vectors are cached, so re-runs only pay for new text.</p>
           <div class="terminal">
             <div class="terminal-head"><span>Output</span><button type="button" id="log-clear" class="link small">Clear</button></div>
@@ -204,7 +206,7 @@
               </div>
             </section>
 
-            <div class="save-bar">
+            <div class="save-bar" data-needs="manage">
               <p id="settings-status" class="save-status" role="status"></p>
               <button type="button" id="settings-revert" disabled>Revert</button>
               <button type="submit" class="primary" id="settings-save" disabled>Save changes</button>
