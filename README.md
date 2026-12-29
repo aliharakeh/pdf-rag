@@ -41,7 +41,7 @@ One app at http://127.0.0.1:8765 with four pages:
 
 | Page | Who may open it |
 |---|---|
-| Ask, Search | Everyone who can open the app |
+| Ask, Search | Guests and admins |
 | Embedding, Settings | Admins only |
 
 Used directly on a PC there is no login, and you see all four. On a server, central-auth says who is an admin.
@@ -71,31 +71,28 @@ they are and which roles they have. On the server, start the app with `--login`:
 python web/app.py --login
 ```
 
-Then, in the central-auth dashboard:
+Then, in the central-auth dashboard: **Apps**, **Add an app**, a name, and the local address `8765`. It works
+below a path (`/pdf-rag`) and on a hostname of its own. PDFs over 100 MB need a higher "Largest upload" there.
 
-1. **Apps**, **Add an app**: a name, and the local address `8765`. It works below a path (`/pdf-rag`) and on a
-   hostname of its own. PDFs over 100 MB need a higher "Largest upload" there.
-2. Open the app's **Roles**, **New role**, and create the role **`app-admin`** with the hint
-   "Reserved for admins, who have it by themselves. Do not give it to anyone."
+The app uses the four roles of central-auth and no others:
 
-| Who | Ask, Search | Embedding, Settings |
-|---|---|---|
-| System admins, and the app admins of this app | yes | yes |
-| `viewer`, `editor`, `manager` or any other role | yes | no |
-| No role | no | no |
-
-Step 2 is needed because central-auth does not name admins as such: it gives them every role that exists in the
-app. So `app-admin` reaches the app for admins only, as long as nobody is given it by hand. Until the role exists,
-Embedding and Settings stay closed to everyone. To make someone an admin of this app, a system admin ticks
-**App admin** for them.
+| Role | Counts in | Ask, Search | Embedding, Settings |
+|---|---|---|---|
+| Super admin (`super-admin`) | every app | yes | yes |
+| App admin (`app-admin`) | this app | yes | yes |
+| Guest (`guest`) | every app | yes | no |
+| App guest (`app-guest`) | this app | yes | no |
+| Any other role, or none | | no | no |
 
 The server checks this on every request, and leaves the admin part out of the page for everyone else. With
 `--login`, requests that name no user are refused. Every program on the server can still reach the port directly
 and claim to be anyone, so run only programs you trust there.
 
 **Coming from the two separate apps** (`web/public.py` on 8765, `web/admin.py` on 8766): start `web/app.py` in
-place of the first, stop the second and remove it from the dashboard, and create the role. The roles `editor` and
-`manager` no longer open anything more than `viewer`.
+place of the first, stop the second and remove it from the dashboard.
+
+**Coming from the roles `viewer`, `editor` and `manager`**: upgrade central-auth first. It turns everyone who had
+one of them into an app guest, and keeps app admins. Then update this app, which no longer knows the old names.
 
 Tests: `python -m unittest discover tests`
 

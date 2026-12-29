@@ -4,7 +4,7 @@
 
 Asking and searching read content.db and change nothing. Everything below /api/admin/ is in admin.py.
 Models come from config.json and the API key from OPENROUTER_API_KEY. Listens on 127.0.0.1 only.
-Behind central-auth (--login), every role opens Ask and Search, and only admins get the rest.
+Behind central-auth (--login), guests open Ask and Search, and only admins get the rest.
 """
 
 from __future__ import annotations

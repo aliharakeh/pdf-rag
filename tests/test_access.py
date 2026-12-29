@@ -17,8 +17,8 @@ import app  # noqa: E402
 PUBLIC_HOST = {"Host": "pdf.example.com"}
 
 
-def signed_in(*roles: str, general: str = "") -> dict:
-    return PUBLIC_HOST | {"X-Auth-User": "lina", "X-Auth-App-Roles": ",".join(roles), "X-Auth-General-Roles": general}
+def signed_in(*roles: str) -> dict:
+    return PUBLIC_HOST | {"X-Auth-User": "lina", "X-Auth-App-Roles": ",".join(roles)}
 
 
 class Access(unittest.TestCase):
@@ -62,16 +62,25 @@ class Access(unittest.TestCase):
                              ("DELETE", "/api/admin/books/a")):
             self.assertEqual(call(method, path, {}, {} if method == "POST" else None)[0], 403, f"{method} {path}")
 
-    def test_everyone_asks_and_searches(self):
+    def test_every_role_asks_and_searches(self):
         call = self.serve(app.Handler, login=True)
-        status, page = call("GET", "/", signed_in("viewer") | {"X-Forwarded-Prefix": "/pdf-rag"})
-        self.assertEqual(status, 200)
-        self.assertIn('name="app-base" content="/pdf-rag/"', page)
-        self.assertIn('name="app-user" content="lina"', page)
-        self.assertEqual(call("GET", "/api/info", signed_in("viewer"))[0], 200)
-        # Allowed, but there are no books.
-        self.assertEqual(call("POST", "/api/ask", signed_in("viewer"), {"question": "x"})[0], 400)
-        self.assertEqual(call("POST", "/api/search", signed_in("viewer"), {"query": "x"})[0], 400)
+        for role in ("guest", "app-guest", "app-admin", "super-admin"):
+            status, page = call("GET", "/", signed_in(role) | {"X-Forwarded-Prefix": "/pdf-rag"})
+            self.assertEqual(status, 200, role)
+            self.assertIn('name="app-base" content="/pdf-rag/"', page)
+            self.assertIn('name="app-user" content="lina"', page)
+            self.assertEqual(call("GET", "/static/app.js", signed_in(role))[0], 200, role)
+            self.assertEqual(call("GET", "/api/info", signed_in(role))[0], 200, role)
+            # Allowed, but there are no books.
+            self.assertEqual(call("POST", "/api/ask", signed_in(role), {"question": "x"})[0], 400, role)
+            self.assertEqual(call("POST", "/api/search", signed_in(role), {"query": "x"})[0], 400, role)
+
+    def test_other_roles_open_nothing(self):
+        call = self.serve(app.Handler, login=True)
+        for headers in (signed_in(), signed_in("viewer", "editor", "manager"), signed_in("admin"), signed_in("not-app-admin", "guest2")):
+            for method, path in (("GET", "/"), ("GET", "/api/info"), ("GET", "/api/admin/state"), ("POST", "/api/search"),
+                                 ("POST", "/api/admin/run"), ("PUT", "/api/admin/upload?name=a.pdf"), ("DELETE", "/api/admin/books/a")):
+                self.assertEqual(call(method, path, headers, {} if method == "POST" else None)[0], 403, f"{headers}: {method} {path}")
 
     def test_request_size(self):
         call = self.serve(app.Handler, login=True)
@@ -82,8 +91,8 @@ class Access(unittest.TestCase):
     def test_admin_part(self):
         call = self.serve(app.Handler, login=True)
         pdf = b"%PDF-1.4 test"
-        others = (signed_in("viewer"), signed_in("viewer,editor,manager", general="viewer,editor,manager"), signed_in(),
-                  signed_in("not-app-admin", "app-admin2"), signed_in("viewer") | {"X-Auth-App-Admin": "1"})
+        others = (signed_in("guest"), signed_in("app-guest"), signed_in("guest", "app-guest"), signed_in("viewer", "manager"), signed_in(),
+                  signed_in("app-guest", "app-admin2"), signed_in("guest") | {"X-Auth-App-Admin": "1"})
         # request: status for an admin (in this order, so that the book exists)
         for method, path, body, expected in (
             ("PUT", "/api/admin/upload?name=a.pdf", pdf, 200),
@@ -103,19 +112,22 @@ class Access(unittest.TestCase):
         ):
             for headers in others:
                 self.assertEqual(call(method, path, headers, body)[0], 403, f"{headers}: {method} {path}")
-            self.assertEqual(call(method, path, signed_in("app-admin", "viewer"), body)[0], expected, f"{method} {path}")
-        self.assertEqual(call("GET", "/api/admin/state", signed_in("viewer"))[0], 403)
+            self.assertEqual(call(method, path, signed_in("guest", "app-admin"), body)[0], expected, f"{method} {path}")
+        for role in ("super-admin", "app-admin"):
+            self.assertEqual(call("GET", "/api/admin/state", signed_in(role))[0], 200, role)
+        self.assertEqual(call("GET", "/api/admin/state", signed_in("guest"))[0], 403)
 
     def test_page_has_the_admin_part_for_admins_only(self):
         call = self.serve(app.Handler, login=True)
-        for headers, admin_page in ((signed_in("app-admin"), True), (signed_in("manager"), False)):
+        for headers, admin_page in ((signed_in("super-admin"), True), (signed_in("app-admin"), True), (signed_in("guest"), False),
+                                    (signed_in("app-guest"), False)):
             page = call("GET", "/", headers)[1]
             self.assertIn(f'name="app-admin" content="{int(admin_page)}"', page)
             self.assertIn('id="view-ask"', page)
             self.assertIn('id="viewer"', page)
             for part in ("view-embedding", "view-settings", "status-list", "text-dialog", "tab-chunks"):
                 self.assertEqual(f'id="{part}"' in page, admin_page, part)
-        self.assertEqual(call("GET", "/static/index.html", signed_in("viewer"))[0], 404)
+        self.assertEqual(call("GET", "/static/index.html", signed_in("app-guest"))[0], 404)
 
     def test_on_this_machine(self):
         call = self.serve(app.Handler, login=False)
@@ -125,7 +137,7 @@ class Access(unittest.TestCase):
         self.assertIn('id="view-embedding"', page)
         self.assertEqual(call("GET", "/", PUBLIC_HOST)[0], 403)
         # Started without --login, but behind central-auth all the same: roles still count.
-        behind = signed_in("viewer") | {"Host": "127.0.0.1"}
+        behind = signed_in("app-guest") | {"Host": "127.0.0.1"}
         self.assertEqual(call("POST", "/api/admin/config", behind, {})[0], 403)
 
 
