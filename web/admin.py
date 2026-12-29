@@ -12,13 +12,14 @@ import shutil
 import subprocess
 import sys
 import threading
+import uuid
 from http import HTTPStatus
 from pathlib import Path
 
 from common import ROOT_DIR, BaseHandler, Dirs  # first: makes `pipeline` importable
 
 from pipeline import apikey, models
-from pipeline.books import INVALID_NAME, Book, add_text, find_books, orphan_folders, sha256_of
+from pipeline.books import INVALID_NAME, MAX_NAME_BYTES, Book, add_text, find_books, orphan_folders, sha256_of
 from pipeline.chunk import read_chunks
 from pipeline.config import UI_SECTIONS, load_config, save_ui_config
 from pipeline.db import summarize
@@ -232,6 +233,9 @@ class AdminRoutes(BaseHandler):
 
     # -- PUT /api/admin/upload?name=X.pdf&overwrite=1   (raw PDF bytes as the body)
     def do_PUT(self) -> None:
+        self._guard(self._put)
+
+    def _put(self) -> None:
         if not self._allowed(True):
             return
         parts, query = self._route()
@@ -244,7 +248,7 @@ class AdminRoutes(BaseHandler):
         name = query.get("name", "").strip()
         # No leading "-": build_db.py would read the book name as an option.
         if (not name.lower().endswith(".pdf") or INVALID_NAME.search(name) or name.startswith((".", "-"))
-                or name in (".pdf",) or len(name) > 200):
+                or len(name) > 200 or len(name.encode("utf-8")) > MAX_NAME_BYTES):
             return self._refuse_upload(HTTPStatus.BAD_REQUEST, f"not an acceptable PDF file name: {name!r}")
         length = int(self.headers.get("Content-Length") or 0)
         if not 5 <= length <= MAX_UPLOAD:
@@ -256,27 +260,32 @@ class AdminRoutes(BaseHandler):
             return self._refuse_upload(HTTPStatus.CONFLICT, f"{existing[0].name} already exists")
         if any(p.name.casefold() == f"{target.stem}.txt".casefold() for p in Dirs.input.iterdir()):
             return self._refuse_upload(HTTPStatus.BAD_REQUEST, f'"{target.stem}" is already a title of added texts: rename the PDF')
-        tmp = Dirs.input / (name + ".part")
+        tmp = Dirs.input / f".{uuid.uuid4().hex}.part"  # its own, so that two uploads of one name never mix
         remaining, first = length, b""
-        with tmp.open("wb") as f:
-            while remaining:
-                block = self.rfile.read(min(1 << 20, remaining))
-                if not block:
-                    break
-                if not first:
-                    first = block[:5]
-                f.write(block)
-                remaining -= len(block)
-        if remaining or first != b"%PDF-":
+        try:
+            with tmp.open("wb") as f:
+                while remaining:
+                    block = self.rfile.read(min(1 << 20, remaining))
+                    if not block:
+                        break
+                    if not first:
+                        first = block[:5]
+                    f.write(block)
+                    remaining -= len(block)
+            if remaining or first != b"%PDF-":
+                return self._error(HTTPStatus.BAD_REQUEST, "upload incomplete or not a PDF file")
+            for p in existing:
+                p.unlink(missing_ok=True)
+            tmp.replace(target)
+        finally:
             tmp.unlink(missing_ok=True)
-            return self._error(HTTPStatus.BAD_REQUEST, "upload incomplete or not a PDF file")
-        for p in existing:
-            p.unlink()
-        tmp.replace(target)
         return self._json({"ok": True, "id": target.stem})
 
     # -- DELETE /api/admin/books/<id>   (its file in input/ and its output folder)
     def do_DELETE(self) -> None:
+        self._guard(self._delete)
+
+    def _delete(self) -> None:
         if not self._allowed(True):
             return
         parts, _ = self._route()

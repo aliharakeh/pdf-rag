@@ -15,6 +15,7 @@ from pathlib import Path
 INVALID_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.IGNORECASE)  # Windows device names
 MAX_TITLE = 120
+MAX_NAME_BYTES = 244  # file systems allow 255, and a text is first written with ".part" at the end
 TEXT_SEPARATOR = "\f"
 
 _add_lock = threading.Lock()
@@ -80,6 +81,8 @@ def clean_title(title: str) -> str:
         raise ValueError("Enter a title.")
     if len(title) > MAX_TITLE:
         raise ValueError(f"The title is too long ({MAX_TITLE} characters at most).")
+    if len(title.encode("utf-8")) > MAX_NAME_BYTES - len(".txt"):
+        raise ValueError("The title is too long. Use a shorter one.")
     if INVALID_NAME.search(title):
         raise ValueError('The title can\'t contain any of these characters: < > : " / \\ | ? *')
     # No leading "-": build_db.py would read the title as an option. Windows drops a trailing dot in folder names.

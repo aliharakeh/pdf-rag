@@ -12,12 +12,23 @@ from __future__ import annotations
 import json
 from http import HTTPStatus
 
-from common import Dirs, serve  # first: makes `pipeline` importable
+from common import Dirs, Quota, serve  # first: makes `pipeline` importable
 from admin import JOB, AdminRoutes
 
 from pipeline import answer, apikey, models, search
 from pipeline.config import load_config
 from pipeline.db import summarize
+
+
+MAX_QUERY = 4000  # characters
+QUOTA = Quota(30)
+
+
+def book_filter(body: dict) -> str | None:
+    book = body.get("book") or None
+    if book is not None and not isinstance(book, str):
+        raise ValueError("book must be the name of a book")
+    return book
 
 
 def db_meta() -> dict:
@@ -79,14 +90,19 @@ class Handler(AdminRoutes):
             return False
         if not Dirs.db().exists():
             raise ValueError("there are no books to search yet")
+        if self._user() and (wait := QUOTA.wait(self._user())):
+            return self._error(HTTPStatus.TOO_MANY_REQUESTS, f"too many requests: try again in {wait} seconds")
         return self._search(body) if parts[1] == "search" else self._ask(body)
 
     # -- POST /api/search {query, book, mode, k, use_query_format}
     def _search(self, body: dict) -> bool:
+        query = str(body.get("query", ""))
+        if len(query) > MAX_QUERY:
+            raise ValueError(f"search too long ({MAX_QUERY} characters at most)")
         fmt = query_format(db_meta()) if body.get("use_query_format", True) else None
         try:
             return self._json(search.search(
-                Dirs.db(), str(body.get("query", "")), body.get("book") or None,
+                Dirs.db(), query, book_filter(body),
                 str(body.get("mode", "hybrid")), max(1, min(50, int(body.get("k", 10)))),
                 load_config()["embed"]["base_url"], apikey.get_api_key(), fmt,
             ))
@@ -98,10 +114,10 @@ class Handler(AdminRoutes):
         question = str(body.get("question", "")).strip()
         if not question:
             raise ValueError("empty question")
-        if len(question) > 4000:
-            raise ValueError("question too long (4000 characters at most)")
+        if len(question) > MAX_QUERY:
+            raise ValueError(f"question too long ({MAX_QUERY} characters at most)")
         settings = answer.AnswerSettings.from_config(load_config())
-        events = answer.ask(Dirs.db(), question, body.get("book") or None, settings,
+        events = answer.ask(Dirs.db(), question, book_filter(body), settings,
                             apikey.get_api_key(), query_format(db_meta()))
         try:
             first = next(events)  # retrieval problems are plain JSON errors, before the stream starts

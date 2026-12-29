@@ -101,6 +101,7 @@ def query_text(query: str, query_format: str | None, strip_diacritics: bool = Tr
 
 
 _query_cache: dict[tuple, tuple[float, ...]] = {}
+MAX_CACHED = 1000  # queries
 
 
 def embed_query(query: str, meta: dict, base_url: str, api_key: str, query_format: str | None) -> tuple[tuple[float, ...], int, bool]:
@@ -116,6 +117,8 @@ def embed_query(query: str, meta: dict, base_url: str, api_key: str, query_forma
                                        provider=meta.get("embedding_provider") or None)
     raw, tokens = _request(settings, api_key, [text], kind="query")
     vec = tuple(_fit(raw[0], int(dims), settings.matryoshka))
+    while len(_query_cache) >= MAX_CACHED:
+        _query_cache.pop(next(iter(_query_cache), None), None)
     _query_cache[key] = vec
     return vec, tokens, False
 

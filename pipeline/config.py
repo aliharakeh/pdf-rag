@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.json"
 UI_SECTIONS = ("extract", "chunk")
+# It becomes an argument of the OCR program, so nothing that looks like an option or a path.
+LANG_RE = re.compile(r"[A-Za-z]+([-_][A-Za-z0-9]+)*([+,] ?[A-Za-z]+([-_][A-Za-z0-9]+)*)*")
 
 DEFAULTS: dict = {
     "extract": {"ocr": "auto", "lang": None},
@@ -59,6 +62,8 @@ def validate(cfg: dict) -> dict:
     if ex["ocr"] not in ("off", "auto", "force"):
         raise ValueError("extract.ocr must be off, auto or force")
     ex["lang"] = (str(ex["lang"]).strip() or None) if ex["lang"] else None
+    if ex["lang"] and (len(ex["lang"]) > 100 or not LANG_RE.fullmatch(ex["lang"])):
+        raise ValueError("extract.lang must be a language code such as ar, or several with + or , between them")
     for key in ("target_chars", "max_chars", "overlap_chars"):
         ch[key] = int(ch[key])
     if not 200 <= ch["target_chars"] <= ch["max_chars"] <= 20000:

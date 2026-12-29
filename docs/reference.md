@@ -78,6 +78,10 @@ The server checks this on every request, and leaves the admin part out of the pa
 `--login`, requests that name no user are refused. Every program on the server can still reach the port directly
 and claim to be anyone, so run only programs you trust there.
 
+Protection beyond the login: a Content-Security-Policy that runs only the app's own scripts and lets no other site frame it,
+and at most 30 questions and searches per person and minute, because they cost money. Uploads must be PDFs with a plain file name.
+PDFs come from admins only, but Dark Line still reads them with the rights of this app: run it as a user of its own, without access to other data.
+
 **Coming from the two separate apps** (`web/public.py` on 8765, `web/admin.py` on 8766): start `web/app.py` in
 place of the first, stop the second and remove it from the dashboard.
 

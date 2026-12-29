@@ -18,7 +18,10 @@ import re
 import shutil
 import sys
 import threading
+import time
+import traceback
 import webbrowser
+from collections import deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -36,6 +39,31 @@ HOST = "127.0.0.1"
 CONTENT_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
 ADMIN_HTML_RE = re.compile(r"[ \t]*<!-- admin -->.*?<!-- /admin -->\n?", re.DOTALL)
 PREFIX_RE = re.compile(r"/[A-Za-z0-9_-]+")
+# Only this app's own files run or load. The frame is the viewer, which shows a PDF of this app.
+PAGE_POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; "
+               "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
+FILE_POLICY = "frame-ancestors 'self'"  # a stricter one keeps browsers from showing a PDF
+
+
+class Quota:
+    """At most `most` requests per person and minute: behind a login, one account must not spend all the API credit."""
+
+    def __init__(self, most: int) -> None:
+        self.most = most
+        self.lock = threading.Lock()
+        self.times: dict[str, deque[float]] = {}
+
+    def wait(self, user: str) -> int:
+        """Counts a request. Seconds to wait if it is one too many, else 0."""
+        now = time.monotonic()
+        with self.lock:
+            times = self.times.setdefault(user, deque())
+            while times and times[0] <= now - 60:
+                times.popleft()
+            if len(times) >= self.most:
+                return int(times[0] + 60 - now) + 1
+            times.append(now)
+            return 0
 
 
 class Dirs:
@@ -50,6 +78,10 @@ class Dirs:
 
 class BaseHandler(BaseHTTPRequestHandler):
     server_version = "pdf-rag"
+    sys_version = ""
+    timeout = 120        # seconds without any data from or to the browser
+    answered = False
+    policy = PAGE_POLICY
     login = False        # --login: every request must come through the login in front
     names = CENTRAL_AUTH  # which headers and roles that login uses
     max_json = 100_000   # bytes in a JSON request body
@@ -91,6 +123,40 @@ class BaseHandler(BaseHTTPRequestHandler):
             raise PermissionError("only admins of this app may do this")
 
     # -- helpers
+    def send_response(self, code: int, message: str | None = None) -> None:
+        self.answered = True
+        super().send_response(code, message)
+
+    def end_headers(self) -> None:
+        self.send_header("Content-Security-Policy", self.policy)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        super().end_headers()
+
+    def _guard(self, work) -> None:
+        """Runs a request, and answers every error."""
+        try:
+            work()
+        except (ConnectionError, TimeoutError):  # the browser is gone
+            self.close_connection = True
+        except Exception as e:
+            self.close_connection = True
+            if isinstance(e, PermissionError) and e.errno is None:  # ours, not one of the file system
+                status, message = HTTPStatus.FORBIDDEN, str(e)
+            elif isinstance(e, LookupError):
+                status, message = HTTPStatus.NOT_FOUND, str(e)
+            elif isinstance(e, (ValueError, TypeError, OverflowError, RecursionError)):
+                status, message = HTTPStatus.BAD_REQUEST, str(e)
+            elif isinstance(e, RuntimeError):
+                status, message = HTTPStatus.CONFLICT, str(e)
+            else:
+                traceback.print_exc()
+                status, message = HTTPStatus.INTERNAL_SERVER_ERROR, "something went wrong on the server"
+            if not self.answered:
+                self._error(status, message)
+
     def _json(self, data, status: int = 200) -> bool:
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -108,6 +174,8 @@ class BaseHandler(BaseHTTPRequestHandler):
         ctype = (content_type or CONTENT_TYPES.get(path.suffix) or mimetypes.guess_type(path.name)[0]
                  or "application/octet-stream")
         size = path.stat().st_size
+        if ctype == "application/pdf":
+            self.policy = FILE_POLICY
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(size))
@@ -187,44 +255,34 @@ class BaseHandler(BaseHTTPRequestHandler):
 
     # -- requests
     def do_GET(self) -> None:
+        self._guard(self._get)
+
+    def do_POST(self) -> None:
+        self._guard(self._post)
+
+    def _get(self) -> None:
         if not self._allowed(False):
             return
         parts, query = self._route()
-        try:
-            if not parts or parts == ["index.html"]:
-                self._html(STATIC_DIR / "index.html")
-                return
-            if parts[0] == "static" and len(parts) == 2:
-                # Match real file names: a decoded "../" or drive path must never reach the file system.
-                # The page itself is only served above, where the admin parts are taken out.
-                for path in STATIC_DIR.iterdir():
-                    if path.name == parts[1] and path.suffix != ".html" and path.is_file():
-                        self._file(path)
-                        return
-            if not self.api_get(parts, query):
-                self._error(HTTPStatus.NOT_FOUND, "not found")
-        except PermissionError as e:
-            self._error(HTTPStatus.FORBIDDEN, str(e))
-        except LookupError as e:
-            self._error(HTTPStatus.NOT_FOUND, str(e))
-        except ValueError as e:
-            self._error(HTTPStatus.BAD_REQUEST, str(e))
+        if not parts or parts == ["index.html"]:
+            self._html(STATIC_DIR / "index.html")
+            return
+        if parts[0] == "static" and len(parts) == 2:
+            # Match real file names: a decoded "../" or drive path must never reach the file system.
+            # The page itself is only served above, where the admin parts are taken out.
+            for path in STATIC_DIR.iterdir():
+                if path.name == parts[1] and path.suffix != ".html" and path.is_file():
+                    self._file(path)
+                    return
+        if not self.api_get(parts, query):
+            self._error(HTTPStatus.NOT_FOUND, "not found")
 
-    def do_POST(self) -> None:
+    def _post(self) -> None:
         if not self._allowed(True):
             return
         parts, _ = self._route()
-        try:
-            if not self.api_post(parts, self._body_json()):
-                self._error(HTTPStatus.NOT_FOUND, "not found")
-        except PermissionError as e:
-            self._error(HTTPStatus.FORBIDDEN, str(e))
-        except LookupError as e:
-            self._error(HTTPStatus.NOT_FOUND, str(e))
-        except RuntimeError as e:
-            self._error(HTTPStatus.CONFLICT, str(e))
-        except (ValueError, TypeError) as e:
-            self._error(HTTPStatus.BAD_REQUEST, str(e))
+        if not self.api_post(parts, self._body_json()):
+            self._error(HTTPStatus.NOT_FOUND, "not found")
 
 
 class Server(ThreadingHTTPServer):

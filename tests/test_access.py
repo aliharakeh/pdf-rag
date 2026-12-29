@@ -14,6 +14,7 @@ import common  # noqa: E402  (first: makes `pipeline` importable)
 import admin  # noqa: E402
 import app  # noqa: E402
 from login import CENTRAL_AUTH, parse_login  # noqa: E402
+from pipeline.config import DEFAULTS, validate  # noqa: E402
 
 PUBLIC_HOST = {"Host": "pdf.example.com"}
 
@@ -88,6 +89,36 @@ class Access(unittest.TestCase):
         text = "x" * 200_000
         self.assertIn("too large", call("POST", "/api/search", signed_in("app-admin"), {"query": text})[1])
         self.assertEqual(call("POST", "/api/admin/texts", signed_in("app-admin"), {"title": "t", "text": text})[0], 200)
+
+    def test_malformed_requests_get_an_answer(self):
+        call = self.serve(app.Handler, login=True)
+        old = app.search.search
+        app.search.search = lambda *a: {}
+        self.addCleanup(setattr, app.search, "search", old)
+        (common.Dirs.output / "content.db").touch()
+        real_meta, app.db_meta = app.db_meta, lambda: {}
+        self.addCleanup(setattr, app, "db_meta", real_meta)
+        guest, boss = signed_in("app-guest"), signed_in("app-admin")
+        self.assertEqual(call("POST", "/api/search", guest, {"query": "fox"})[0], 200)
+        for body in ({"query": "x", "book": ["a"]}, {"query": "x" * 4001}, b'{"query": "x", "k": 1e999}', b"[" * 90_000, b"[]"):
+            self.assertEqual(call("POST", "/api/search", guest, body)[0], 400, str(body)[:50])
+        for name in ("..%2Fx.pdf", "-x.pdf", ".pdf", "x.html", "%D9%83" * 190 + ".pdf"):
+            self.assertEqual(call("PUT", f"/api/admin/upload?name={name}", boss, b"%PDF-1.4")[0], 400, name)
+        self.assertEqual(call("PUT", "/api/admin/upload?name=x.pdf", boss, b"<html>")[0], 400)
+        self.assertEqual(list(common.Dirs.input.iterdir()), [])  # nothing is left behind
+
+    def test_one_person_cannot_spend_everything(self):
+        quota = common.Quota(3)
+        self.assertEqual([quota.wait("lina") for _ in range(3)], [0, 0, 0])
+        self.assertGreater(quota.wait("lina"), 0)
+        self.assertEqual(quota.wait("omar"), 0)
+
+    def test_ocr_language(self):
+        for lang in ("ar", "ara+eng", "zh-Hans", "ar, en", None):
+            validate(DEFAULTS | {"extract": {"ocr": "auto", "lang": lang}})
+        for lang in ("--output=/x", "-o", "../x", "ar;id", "ar --x"):
+            with self.assertRaises(ValueError, msg=lang):
+                validate(DEFAULTS | {"extract": {"ocr": "auto", "lang": lang}})
 
     def test_admin_part(self):
         call = self.serve(app.Handler, login=True)
