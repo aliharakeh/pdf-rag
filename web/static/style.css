@@ -111,7 +111,7 @@ kbd {
 }
 .brand-mark .icon { inline-size: 18px; block-size: 18px; }
 
-/* Behind central-auth: who is signed in */
+/* Behind a login: who is signed in */
 .account { display: flex; align-items: center; gap: 10px; min-inline-size: 0; font-size: 0.85rem; color: var(--muted); }
 .account bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-inline-size: 9em; }
 .account a { display: grid; align-items: center; min-block-size: var(--target); white-space: nowrap; color: var(--accent); }

@@ -1,8 +1,8 @@
 """The web server under the app: request checks, who is an admin, static files, JSON, start-up.
 
 It listens on 127.0.0.1 only. On a PC there is no login, and whoever uses the machine may do everything.
-On a server, central-auth and NGINX stand in front (--login): NGINX lets only signed-in people through and
-names the user and their roles in X-Auth-* headers, which replace anything the browser sent.
+On a server, a login stands in front (--login), such as central-auth with NGINX: it lets only signed-in people
+through and names the user and their roles in headers, which replace anything the browser sent. See login.py.
 Requests that change anything or cost money must carry the X-PDF-RAG header, which a page from
 another site cannot send to this server without CORS.
 """
@@ -27,13 +27,13 @@ from urllib.parse import parse_qs, unquote, urlparse
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))  # for `pipeline`
 
+from login import CENTRAL_AUTH, load_login  # noqa: E402
+from pipeline.config import CONFIG_PATH  # noqa: E402
+
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 HOST = "127.0.0.1"
 # Not from the system: Windows can map .js to text/plain, which browsers refuse for modules.
 CONTENT_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
-# The roles that central-auth gives in an app. Its super admins arrive as app admins.
-ADMIN_ROLE = "app-admin"  # Ask, Search, Embedding, Settings
-GUEST_ROLE = "app-guest"  # Ask, Search
 ADMIN_HTML_RE = re.compile(r"[ \t]*<!-- admin -->.*?<!-- /admin -->\n?", re.DOTALL)
 PREFIX_RE = re.compile(r"/[A-Za-z0-9_-]+")
 
@@ -50,7 +50,8 @@ class Dirs:
 
 class BaseHandler(BaseHTTPRequestHandler):
     server_version = "pdf-rag"
-    login = False        # --login: every request must come through central-auth
+    login = False        # --login: every request must come through the login in front
+    names = CENTRAL_AUTH  # which headers and roles that login uses
     max_json = 100_000   # bytes in a JSON request body
 
     # -- the app's routes: return True when the request was answered
@@ -60,20 +61,30 @@ class BaseHandler(BaseHTTPRequestHandler):
     def api_post(self, parts: list[str], body: dict) -> bool:
         return False
 
-    # -- who is asking (central-auth)
+    # -- who is asking
+    def _identity(self, header: str | None) -> str:
+        """A header of the login. Python reads headers as Latin-1, but names can be in any script."""
+        value = (self.headers.get(header) or "") if header else ""
+        try:
+            value = value.encode("latin-1").decode("utf-8")
+        except UnicodeError:
+            pass
+        return value.strip()
+
     def _user(self) -> str:
         """The signed-in user; empty when the app is used directly on this machine."""
-        return (self.headers.get("X-Auth-User") or "").strip()
+        return self._identity(self.names.user_header)
 
     def _roles(self) -> set[str]:
         """The roles in this app."""
-        return {name.strip() for name in (self.headers.get("X-Auth-App-Roles") or "").split(",")}
+        roles = self._identity(self.names.roles_header).split(self.names.roles_separator)
+        return {name.strip() for name in roles} - {""}
 
     def _is_admin(self) -> bool:
         """On this machine without a login, everybody is."""
         if not self.login and not self._user():
             return True
-        return ADMIN_ROLE in self._roles()
+        return self.names.is_admin(self._user(), self._roles())
 
     def _require_admin(self) -> None:
         if not self._is_admin():
@@ -119,6 +130,8 @@ class BaseHandler(BaseHTTPRequestHandler):
         if self._user():
             meta["app-user"] = self._user()
             meta["app-admin"] = "1" if self._is_admin() else "0"
+            if self.names.sign_out:
+                meta["app-sign-out"] = self.names.sign_out
         tags = "".join(f'\n  <meta name="{k}" content="{html.escape(v, quote=True)}">' for k, v in meta.items())
         text = path.read_text(encoding="utf-8")
         if not self._is_admin():
@@ -143,16 +156,20 @@ class BaseHandler(BaseHTTPRequestHandler):
         return body
 
     def _allowed(self, mutating: bool) -> bool:
-        if self.login:  # NGINX has checked the host name and the session
+        for header in (self.names.user_header, self.names.roles_header):
+            if header and len(self.headers.get_all(header) or []) > 1:  # one may come from the browser
+                self._error(HTTPStatus.FORBIDDEN, f"{header} arrived twice: the login must replace it, not add to it")
+                return False
+        if self.login:  # the proxy has checked the host name and the session
             if not self._user():
                 self._error(HTTPStatus.FORBIDDEN, "not signed in: open this app through its login address")
                 return False
         else:
             host = (self.headers.get("Host") or "").split(":")[0]
             if host not in ("127.0.0.1", "localhost"):
-                self._error(HTTPStatus.FORBIDDEN, "bad host: behind central-auth, start this app with --login")
+                self._error(HTTPStatus.FORBIDDEN, "bad host: behind a login, start this app with --login")
                 return False
-        if self._user() and not self._roles() & {ADMIN_ROLE, GUEST_ROLE}:
+        if self._user() and not self.names.may_open(self._user(), self._roles()):
             self._error(HTTPStatus.FORBIDDEN, "your account has no role for this app")
             return False
         if mutating and self.headers.get("X-PDF-RAG") != "1":
@@ -221,11 +238,16 @@ def serve(handler: type[BaseHandler], default_port: int) -> None:
     parser.add_argument("--port", type=int, default=default_port)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--login", action="store_true",
-                        help="behind central-auth: refuse requests that do not name a signed-in user, and keep the admin part for admins")
+                        help="behind central-auth or another login: refuse requests that do not name a signed-in user, "
+                             "and keep the admin part for admins")
     parser.add_argument("--input", type=Path, default=Dirs.input, help="folder of books, .pdf or .txt (default: input/)")
     parser.add_argument("--output", type=Path, default=Dirs.output, help="output folder (default: output/)")
     args = parser.parse_args()
     handler.login = args.login
+    try:
+        handler.names = load_login(CONFIG_PATH)
+    except ValueError as e:
+        sys.exit(f"{CONFIG_PATH.name}: {e}")
     Dirs.input, Dirs.output = args.input.resolve(), args.output.resolve()
     for folder in (Dirs.input, Dirs.output):
         folder.mkdir(parents=True, exist_ok=True)
@@ -236,7 +258,7 @@ def serve(handler: type[BaseHandler], default_port: int) -> None:
     except OSError as e:
         sys.exit(f"cannot listen on {HOST}:{args.port}: {e}")
     url = f"http://{HOST}:{args.port}/"
-    print(f"pdf-rag: {url}  ({'behind central-auth' if args.login else 'this machine only'}, Ctrl+C to stop)", flush=True)
+    print(f"pdf-rag: {url}  ({'behind a login' if args.login else 'this machine only'}, Ctrl+C to stop)", flush=True)
     if not args.no_browser and not args.login:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     try:

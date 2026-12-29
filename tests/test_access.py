@@ -1,4 +1,4 @@
-"""Who may do what, with and without central-auth in front.   python -m unittest discover tests"""
+"""Who may do what, with central-auth, another login or none in front.   python -m unittest discover tests"""
 
 import http.client
 import json
@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "web"))
 import common  # noqa: E402  (first: makes `pipeline` importable)
 import admin  # noqa: E402
 import app  # noqa: E402
+from login import CENTRAL_AUTH, parse_login  # noqa: E402
 
 PUBLIC_HOST = {"Host": "pdf.example.com"}
 
@@ -39,8 +40,8 @@ class Access(unittest.TestCase):
         admin.JOB.start = lambda args: 1
         self.addCleanup(setattr, admin.JOB, "start", real_start)
 
-    def serve(self, handler, login):
-        server = common.Server(("127.0.0.1", 0), type("Handler", (handler,), {"login": login}))
+    def serve(self, handler, login, names=CENTRAL_AUTH):
+        server = common.Server(("127.0.0.1", 0), type("Handler", (handler,), {"login": login, "names": names}))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -137,6 +138,62 @@ class Access(unittest.TestCase):
         # Started without --login, but behind central-auth all the same: roles still count.
         behind = signed_in("app-guest") | {"Host": "127.0.0.1"}
         self.assertEqual(call("POST", "/api/admin/config", behind, {})[0], 403)
+
+    def test_another_login(self):
+        names = parse_login({"preset": "custom", "user_header": "Remote-User", "roles_header": "Remote-Groups", "roles_separator": "|",
+                             "admin_roles": ["Book Admins"], "admin_users": ["omar"], "guest_roles": ["readers"], "sign_out": "https://login.example.com/out?a=1&b=2"})
+        call = self.serve(app.Handler, True, names)
+
+        def who(user, groups=""):
+            return PUBLIC_HOST | {"Remote-User": user, "Remote-Groups": groups}
+        for headers, guest, manager in (
+            (who("lina", "x|Book Admins"), 200, 200), (who("omar"), 200, 200), (who("lina", "readers|x"), 200, 403),
+            (who("lina", "x"), 403, 403), (who("lina", "x,readers"), 403, 403), (who("Omar"), 403, 403), (who("", "Book Admins"), 403, 403),
+            # The names of central-auth mean nothing here: the other proxy would not remove them.
+            (signed_in("app-admin"), 403, 403), (who("lina", "readers") | {"X-Auth-User": "omar", "X-Auth-App-Roles": "app-admin"}, 200, 403),
+        ):
+            self.assertEqual(call("GET", "/api/info", headers)[0], guest, headers)
+            self.assertEqual(call("GET", "/api/admin/state", headers)[0], manager, headers)
+        page = call("GET", "/", who("omar"))[1]
+        self.assertIn('name="app-sign-out" content="https://login.example.com/out?a=1&amp;b=2"', page)
+
+    def test_a_login_without_roles(self):
+        call = self.serve(app.Handler, True, parse_login({"preset": "custom", "user_header": "X-Forwarded-User", "admin_users": ["omar", "عمر"]}))
+        for user, manager in (("lina", 403), ("omar", 200), ("عمر".encode(), 200), ("علي".encode(), 403)):
+            headers = PUBLIC_HOST | {"X-Forwarded-User": user}
+            page = call("GET", "/", headers)[1]
+            self.assertEqual('id="view-settings"' in page, manager == 200)
+            self.assertNotIn("app-sign-out", page)
+            self.assertEqual(call("POST", "/api/admin/run", headers, {})[0], manager)
+        self.assertEqual(call("GET", "/", PUBLIC_HOST)[0], 403)
+
+    def test_a_header_that_arrives_twice(self):
+        for login in (True, False):
+            server = common.Server(("127.0.0.1", 0), type("Handler", (app.Handler,), {"login": login}))
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            for twice in ("X-Auth-User", "x-auth-app-roles"):
+                conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+                conn.putrequest("GET", "/")
+                for name, value in (("X-Auth-User", "lina"), ("X-Auth-App-Roles", "app-admin"), (twice, "app-guest")):
+                    conn.putheader(name, value)
+                conn.endheaders()
+                self.assertEqual(conn.getresponse().status, 403)
+                conn.close()
+
+    def test_login_settings(self):
+        for section in (None, {}, {"preset": "central-auth"}):
+            self.assertEqual(parse_login(section), CENTRAL_AUTH)
+        ok = {"preset": "custom", "user_header": "Remote-User"}
+        parse_login(ok | {"sign_out": "/logout"})
+        for bad in ([], {"preset": "other"}, {"user_header": "Remote-User"}, {"preset": "custom"}, ok | {"guest_role": ["x"]},
+                    ok | {"user_header": "Remote_User"}, ok | {"user_header": 1}, ok | {"admin_roles": ["x"]}, ok | {"guest_roles": ["x"]},
+                    ok | {"roles_header": "remote-user"}, ok | {"admin_users": "omar"}, ok | {"admin_users": [""]},
+                    ok | {"roles_header": "R", "guest_roles": ["a,b"]}, ok | {"roles_header": "R", "roles_separator": ""},
+                    ok | {"sign_out": "javascript:alert(1)"}, ok | {"sign_out": "//evil.example"}, ok | {"sign_out": "logout"}):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                parse_login(bad)
 
 
 if __name__ == "__main__":

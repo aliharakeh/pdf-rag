@@ -3,7 +3,7 @@
 Everything in detail. For what the app is and how to start it, see the [README](../README.md).
 
 - [Books and pasted texts](#books-and-pasted-texts)
-- [Web app](#web-app): access, central-auth, pages
+- [Web app](#web-app): access, central-auth, other logins, pages
 - [Embedding models](#embedding-models-pipelinemodelspy)
 - [Command line](#command-line)
 - [Settings and API key](#settings-configjson-and-api-key)
@@ -44,7 +44,7 @@ books in full, PDFs included. Embedding builds that file; a rebuilt one is picke
 
 The app listens on 127.0.0.1 only, and there is no option to change that: on a PC or a VPS, only that
 machine can open it. It has no login of its own. To open it from elsewhere, put it behind
-[central-auth](#behind-central-auth), never behind a plain public reverse proxy. Started without
+[central-auth](#behind-central-auth) or [another login](#behind-another-login), never behind a plain public reverse proxy. Started without
 `--login`, it refuses requests made under any host name but `127.0.0.1` or `localhost`.
 
 For yourself alone, an SSH tunnel to the machine also works, with the same address:
@@ -83,6 +83,37 @@ place of the first, stop the second and remove it from the dashboard.
 
 **Coming from the roles `viewer`, `editor` and `manager`**: upgrade central-auth first. It turns everyone who had
 one of them into an app guest, and keeps app admins. Then update this app, which no longer knows the old names.
+
+### Behind another login
+
+Any login proxy works that puts the signed-in user in a request header, such as oauth2-proxy or Authelia. Start the app with
+`--login`, and describe the headers in `config.json`. Without this section, the app expects central-auth.
+
+```json
+"login": {
+  "preset": "custom",
+  "user_header": "Remote-User",
+  "roles_header": "Remote-Groups",
+  "admin_roles": ["library-admins"],
+  "guest_roles": ["readers"],
+  "sign_out": "https://login.example.com/logout"
+}
+```
+
+| Setting | Meaning |
+|---|---|
+| `preset` | `central-auth` (default) needs no other setting. `custom` uses the ones below, and ignores the headers of central-auth |
+| `user_header` | Header with the user. Required |
+| `roles_header` | Header with the user's roles or groups |
+| `roles_separator` | What separates them. `,` by default |
+| `admin_roles` | Roles that get Embedding and Settings too |
+| `admin_users` | The same for single users, exactly as the header names them. For logins without roles |
+| `guest_roles` | Roles that get Ask and Search. Without this setting, everyone the login lets through |
+| `sign_out` | Where "Sign out" leads. Without it there is no such link |
+
+The proxy **must replace these headers** in every request, or remove them, so that a browser cannot send its own. The app
+refuses a header that arrives twice, but cannot recognize a single forged one. The settings are read at the start, and
+the app does not start with a wrong one. Restart it after a change.
 
 Tests: `python -m unittest discover tests`
 
@@ -177,6 +208,8 @@ queries the same way.
 | `answer.max_context_chars` | 16000 | Most chunk text put in the prompt (lower-ranked chunks dropped past it) |
 | `answer.temperature` / `max_tokens` | 0.2 / 2000 | Generation settings |
 | `answer.reasoning` | `off` | `low`/`medium`/`high`: the model thinks before answering (slower; thinking counts toward `max_tokens`) |
+
+The section `login` is described in [Behind another login](#behind-another-login).
 
 The web app and the command line read this one file. Settings can change only `extract` and `chunk`. The `embed` and `answer` sections are edited in
 `config.json` on the server and apply from the next request or run, without a restart. After changing `embed.model`
@@ -279,6 +312,7 @@ with `WHERE doc_id = ?` (or all books without it).
 | `pipeline/config.py`, `pipeline/apikey.py` | `config.json` and the API key |
 | `web/app.py`, `web/static/app.js` | The web app: start here; ask, search |
 | `web/admin.py`, `web/static/admin.js` | Its admin part: books, pipeline runs, settings. Every route is below `/api/admin/` |
+| `web/login.py` | Which headers and roles the login in front uses |
 | `web/common.py`, `web/static/common.js` | Under both: request checks, users and admins, start-up, page shell, book viewer (standard library HTTP server + plain HTML/JS) |
 | `web/static/index.html`, `style.css` | The page. The server removes what is between `<!-- admin -->` and `<!-- /admin -->` for everyone else |
 
