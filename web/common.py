@@ -31,9 +31,9 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 HOST = "127.0.0.1"
 # Not from the system: Windows can map .js to text/plain, which browsers refuse for modules.
 CONTENT_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
-# The four roles in central-auth: the first of each pair counts in every app, the second in this app only.
-ADMIN_ROLES = {"super-admin", "app-admin"}  # Ask, Search, Embedding, Settings
-GUEST_ROLES = {"guest", "app-guest"}        # Ask, Search
+# The roles that central-auth gives in an app. Its super admins arrive as app admins.
+ADMIN_ROLE = "app-admin"  # Ask, Search, Embedding, Settings
+GUEST_ROLE = "app-guest"  # Ask, Search
 ADMIN_HTML_RE = re.compile(r"[ \t]*<!-- admin -->.*?<!-- /admin -->\n?", re.DOTALL)
 PREFIX_RE = re.compile(r"/[A-Za-z0-9_-]+")
 
@@ -66,14 +66,14 @@ class BaseHandler(BaseHTTPRequestHandler):
         return (self.headers.get("X-Auth-User") or "").strip()
 
     def _roles(self) -> set[str]:
-        """The roles that count in this app: X-Auth-App-Roles has those for every app too."""
+        """The roles in this app."""
         return {name.strip() for name in (self.headers.get("X-Auth-App-Roles") or "").split(",")}
 
     def _is_admin(self) -> bool:
         """On this machine without a login, everybody is."""
         if not self.login and not self._user():
             return True
-        return bool(self._roles() & ADMIN_ROLES)
+        return ADMIN_ROLE in self._roles()
 
     def _require_admin(self) -> None:
         if not self._is_admin():
@@ -152,7 +152,7 @@ class BaseHandler(BaseHTTPRequestHandler):
             if host not in ("127.0.0.1", "localhost"):
                 self._error(HTTPStatus.FORBIDDEN, "bad host: behind central-auth, start this app with --login")
                 return False
-        if self._user() and not self._roles() & (ADMIN_ROLES | GUEST_ROLES):
+        if self._user() and not self._roles() & {ADMIN_ROLE, GUEST_ROLE}:
             self._error(HTTPStatus.FORBIDDEN, "your account has no role for this app")
             return False
         if mutating and self.headers.get("X-PDF-RAG") != "1":

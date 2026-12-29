@@ -41,7 +41,7 @@ One app at http://127.0.0.1:8765 with four pages:
 
 | Page | Who may open it |
 |---|---|
-| Ask, Search | Guests and admins |
+| Ask, Search | App guests and app admins |
 | Embedding, Settings | Admins only |
 
 Used directly on a PC there is no login, and you see all four. On a server, central-auth says who is an admin.
@@ -74,15 +74,14 @@ python web/app.py --login
 Then, in the central-auth dashboard: **Apps**, **Add an app**, a name, and the local address `8765`. It works
 below a path (`/pdf-rag`) and on a hostname of its own. PDFs over 100 MB need a higher "Largest upload" there.
 
-The app uses the four roles of central-auth and no others:
+The app uses the two roles that central-auth has in each app. Extra roles that you add to it there change nothing here:
 
-| Role | Counts in | Ask, Search | Embedding, Settings |
+| Who | Role the app receives | Ask, Search | Embedding, Settings |
 |---|---|---|---|
-| Super admin (`super-admin`) | every app | yes | yes |
-| App admin (`app-admin`) | this app | yes | yes |
-| Guest (`guest`) | every app | yes | no |
-| App guest (`app-guest`) | this app | yes | no |
-| Any other role, or none | | no | no |
+| Super admins of central-auth | `app-admin` | yes | yes |
+| App admins of this app | `app-admin` | yes | yes |
+| Guests who were added to this app | `app-guest` | yes | no |
+| Guests who were not | | no | no |
 
 The server checks this on every request, and leaves the admin part out of the page for everyone else. With
 `--login`, requests that name no user are refused. Every program on the server can still reach the port directly

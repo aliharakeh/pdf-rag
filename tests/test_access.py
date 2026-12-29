@@ -64,7 +64,7 @@ class Access(unittest.TestCase):
 
     def test_every_role_asks_and_searches(self):
         call = self.serve(app.Handler, login=True)
-        for role in ("guest", "app-guest", "app-admin", "super-admin"):
+        for role in ("app-guest", "app-admin"):
             status, page = call("GET", "/", signed_in(role) | {"X-Forwarded-Prefix": "/pdf-rag"})
             self.assertEqual(status, 200, role)
             self.assertIn('name="app-base" content="/pdf-rag/"', page)
@@ -77,7 +77,7 @@ class Access(unittest.TestCase):
 
     def test_other_roles_open_nothing(self):
         call = self.serve(app.Handler, login=True)
-        for headers in (signed_in(), signed_in("viewer", "editor", "manager"), signed_in("admin"), signed_in("not-app-admin", "guest2")):
+        for headers in (signed_in(), signed_in("viewer", "editor", "manager"), signed_in("admin"), signed_in("guest"), signed_in("not-app-admin", "app-guest2")):
             for method, path in (("GET", "/"), ("GET", "/api/info"), ("GET", "/api/admin/state"), ("POST", "/api/search"),
                                  ("POST", "/api/admin/run"), ("PUT", "/api/admin/upload?name=a.pdf"), ("DELETE", "/api/admin/books/a")):
                 self.assertEqual(call(method, path, headers, {} if method == "POST" else None)[0], 403, f"{headers}: {method} {path}")
@@ -91,8 +91,8 @@ class Access(unittest.TestCase):
     def test_admin_part(self):
         call = self.serve(app.Handler, login=True)
         pdf = b"%PDF-1.4 test"
-        others = (signed_in("guest"), signed_in("app-guest"), signed_in("guest", "app-guest"), signed_in("viewer", "manager"), signed_in(),
-                  signed_in("app-guest", "app-admin2"), signed_in("guest") | {"X-Auth-App-Admin": "1"})
+        others = (signed_in("guest"), signed_in("app-guest"), signed_in("viewer", "manager"), signed_in(),
+                  signed_in("app-guest", "app-admin2"), signed_in("app-guest", "editor"), signed_in("app-guest") | {"X-Auth-App-Admin": "1"})
         # request: status for an admin (in this order, so that the book exists)
         for method, path, body, expected in (
             ("PUT", "/api/admin/upload?name=a.pdf", pdf, 200),
@@ -112,15 +112,13 @@ class Access(unittest.TestCase):
         ):
             for headers in others:
                 self.assertEqual(call(method, path, headers, body)[0], 403, f"{headers}: {method} {path}")
-            self.assertEqual(call(method, path, signed_in("guest", "app-admin"), body)[0], expected, f"{method} {path}")
-        for role in ("super-admin", "app-admin"):
-            self.assertEqual(call("GET", "/api/admin/state", signed_in(role))[0], 200, role)
-        self.assertEqual(call("GET", "/api/admin/state", signed_in("guest"))[0], 403)
+            self.assertEqual(call(method, path, signed_in("app-admin", "extra"), body)[0], expected, f"{method} {path}")
+        self.assertEqual(call("GET", "/api/admin/state", signed_in("app-admin"))[0], 200)
+        self.assertEqual(call("GET", "/api/admin/state", signed_in("app-guest"))[0], 403)
 
     def test_page_has_the_admin_part_for_admins_only(self):
         call = self.serve(app.Handler, login=True)
-        for headers, admin_page in ((signed_in("super-admin"), True), (signed_in("app-admin"), True), (signed_in("guest"), False),
-                                    (signed_in("app-guest"), False)):
+        for headers, admin_page in ((signed_in("app-admin"), True), (signed_in("app-guest"), False)):
             page = call("GET", "/", headers)[1]
             self.assertIn(f'name="app-admin" content="{int(admin_page)}"', page)
             self.assertIn('id="view-ask"', page)
