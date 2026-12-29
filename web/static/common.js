@@ -8,10 +8,11 @@ const meta = (name) => document.querySelector(`meta[name="${name}"]`)?.content;
 const base = (meta("app-base") || "/").replace(/\/+$/, "");
 export const appUrl = (path) => base + "/" + path.replace(/^\/+/, "");
 
-// Behind central-auth: who is signed in, and whether they are an admin. Without a login everybody is.
+// Behind a login: who is signed in, and whether they are an admin. Without a login everybody is.
 // This only decides what the page offers; the server checks every request.
 const user = meta("app-user");
 export const isAdmin = !user || meta("app-admin") === "1";
+const signOut = meta("app-sign-out");
 
 // Like fetch, for this app's API. A 401 means the login has expired: loading the page again leads to it.
 export async function send(path, init) {
@@ -185,7 +186,7 @@ function route(views, fallback, onView, moveFocus) {
 // views: {name: title}, one <section id="view-name"> each; fallback: the default one.
 export function initShell(views, fallback, onView) {
   if (user) $(".sidebar").append(el("div", { class: "account" },
-    el("bdi", { title: "Signed in" }, user), el("a", { href: "/.auth/logout" }, "Sign out")));
+    el("bdi", { title: "Signed in" }, user), signOut ? el("a", { href: signOut }, "Sign out") : null));
 
   const syncFolds = () => { for (const fold of document.querySelectorAll(".fold")) fold.open = wideLayout.matches; };
   syncFolds();

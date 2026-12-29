@@ -80,6 +80,8 @@ server behind [central-auth](https://github.com/aliharakeh/central-auth), which 
 
 Start it there with `python web/app.py --login`. The [access guide](docs/reference.md#access) has the details.
 
+Already have a login, such as oauth2-proxy or Authelia? [Use that instead](docs/reference.md#behind-another-login). It takes a few lines in `config.json`.
+
 ## Learn more
 
 - [Reference](docs/reference.md): every page, setting, model and command, the database schema and a map of the code
