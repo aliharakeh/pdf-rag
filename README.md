@@ -6,8 +6,6 @@ pdf-rag turns a shelf of PDFs and pasted texts into something you can talk to. A
 language, and it finds the right passages, writes an answer from them, and links every
 statement to its source. It is built for **Arabic first**, where ordinary search so often fails.
 
-![Searching Arabic books for "حفظ القهوة", with the matching words highlighted](docs/images/search.png)
-
 ## Why you'll want it
 
 A long PDF holds the answer, but finding it means guessing the exact word the author used. A general
