@@ -1,4 +1,4 @@
-// Shared by the admin and public pages: API calls, DOM helpers, hash routing, book viewer.
+// Shared by app.js and admin.js: API calls, DOM helpers, hash routing, book viewer.
 export const $ = (sel) => document.querySelector(sel);
 
 // ---------------------------------------------------------------- API
@@ -8,10 +8,10 @@ const meta = (name) => document.querySelector(`meta[name="${name}"]`)?.content;
 const base = (meta("app-base") || "/").replace(/\/+$/, "");
 export const appUrl = (path) => base + "/" + path.replace(/^\/+/, "");
 
-// Behind central-auth: who is signed in, and what they may do. Without a login everything is allowed.
+// Behind central-auth: who is signed in, and whether they are an admin. Without a login everybody is.
 // This only decides what the page offers; the server checks every request.
 const user = meta("app-user");
-export const can = (permission) => !user || (meta("app-can") ?? "").split(" ").includes(permission);
+export const isAdmin = !user || meta("app-admin") === "1";
 
 // Like fetch, for this app's API. A 401 means the login has expired: loading the page again leads to it.
 export async function send(path, init) {
@@ -32,7 +32,8 @@ export async function api(method, path, body) {
   return data;
 }
 
-const bookUrl = (id, what) => `/api/books/${encodeURIComponent(id)}/${what}`;
+// Readers see a book as it is in content.db, the admin views as it is on disk (it may not be in content.db yet).
+const bookUrl = (id, what) => `/api/${viewer.admin ? "admin/" : ""}books/${encodeURIComponent(id)}/${what}`;
 
 // ---------------------------------------------------------------- helpers
 
@@ -98,26 +99,30 @@ export const closeKeyboard = () => { if (matchMedia("(pointer: coarse)").matches
 
 // ---------------------------------------------------------------- viewer
 
-// The public page has no Chunks tab (and its server no chunks route): it shows pages only.
-const viewer = { book: null, tab: "pages", pages: [], chunks: [] };
-const hasChunksTab = !!$("#tab-chunks");
+// Opened from the admin views it also has a Chunks tab; readers see pages only.
+const viewer = { admin: false, book: null, tab: "pages", pages: [], chunks: [] };
 
 // Wide screens show the PDF beside the text. Phones (most mobile browsers can't render a PDF in a frame)
 // show the text full screen, and "Show in PDF" / "Open PDF" open the PDF in the browser's own viewer.
 export const wideLayout = matchMedia("(width >= 860px) and (height >= 500px)"); // same query as style.css
 const pdfUrl = (id, page) => appUrl(bookUrl(id, "pdf")) + (page ? `#page=${page}` : "");
 
-export async function openViewer(b, page) {
-  viewer.book = b;
+export async function openViewer(b, page, { admin = false } = {}) {
+  Object.assign(viewer, { admin, book: b, tab: admin ? viewer.tab : "pages" });
   $("#viewer-title").textContent = b.id;
   $("#viewer").classList.toggle("text-only", !b.has_pdf);
-  if (hasChunksTab) $("#tab-pages").textContent = isText(b) ? "Texts" : "Pages";
+  if (isAdmin) {
+    $("#viewer .tabs").hidden = !admin;
+    $("#tab-pages").textContent = isText(b) ? "Texts" : "Pages";
+  }
+  $("#viewer-list").setAttribute("role", admin ? "tabpanel" : "region");
+  $("#viewer-list").setAttribute("aria-labelledby", "viewer-title"); // showTab names the tab instead
   $("#viewer-open-pdf").hidden = !b.has_pdf;
   $("#viewer-open-pdf").href = pdfUrl(b.id, page);
   $("#viewer-pdf").src = wideLayout.matches && b.has_pdf ? pdfUrl(b.id, page) : "about:blank";
   $("#viewer-list").replaceChildren(el("p", { class: "muted" }, "Loading…"));
   $("#viewer").showModal();
-  [viewer.pages, viewer.chunks] = await Promise.all([api("GET", bookUrl(b.id, "pages")), hasChunksTab ? api("GET", bookUrl(b.id, "chunks")) : []]);
+  [viewer.pages, viewer.chunks] = await Promise.all([api("GET", bookUrl(b.id, "pages")), admin ? api("GET", bookUrl(b.id, "chunks")) : []]);
   if (page && (!b.has_pdf || !wideLayout.matches)) viewer.tab = "pages"; // no PDF beside the text: show that page's text instead
   showTab(viewer.tab);
   if (page && viewer.tab === "pages") document.getElementById(`viewer-page-${page}`)?.scrollIntoView({ block: "start" });
@@ -134,7 +139,7 @@ function showTab(tab) {
   viewer.tab = tab;
   const list = $("#viewer-list"), text = isText(viewer.book);
   const showInPdf = (page) => (!viewer.book.has_pdf ? null : el("button", { type: "button", class: "link", onclick: () => goToPage(page) }, "Show in PDF"));
-  if (hasChunksTab) {
+  if (viewer.admin) {
     $("#tab-pages").setAttribute("aria-selected", tab === "pages");
     $("#tab-chunks").setAttribute("aria-selected", tab === "chunks");
     list.setAttribute("aria-labelledby", `tab-${tab}`);
@@ -202,7 +207,7 @@ export function initShell(views, fallback, onView) {
   window.addEventListener("hashchange", () => route(views, fallback, onView, true));
   route(views, fallback, onView, false);
 
-  if (hasChunksTab) for (const tab of ["pages", "chunks"]) $(`#tab-${tab}`).addEventListener("click", () => showTab(tab));
+  if (isAdmin) for (const tab of ["pages", "chunks"]) $(`#tab-${tab}`).addEventListener("click", () => showTab(tab));
   $("#viewer").addEventListener("close", () => {
     $("#viewer-open-pdf").removeAttribute("href");
     $("#viewer-pdf").src = "about:blank";

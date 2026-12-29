@@ -1,7 +1,7 @@
-/* pdf-rag, admin and public pages, mobile first: the base styles are the phone layout (bottom tab bar, stacked cards,
+/* pdf-rag, mobile first: the base styles are the phone layout (bottom tab bar, stacked cards,
    44px touch targets); the wide-screen block adds the desktop sidebar layout. A phone on its side is wide but
    short, so it keeps the phone layout.
-   Colors follow the system scheme unless the admin page's Settings → Appearance pins one (the choice is reflected in
+   Colors follow the system scheme unless Settings → Appearance pins one (the choice is reflected in
    <meta name="color-scheme">, mapped back to CSS below). */
 :root {
   color-scheme: light dark;

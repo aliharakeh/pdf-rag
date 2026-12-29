@@ -1,7 +1,7 @@
-// pdf-rag admin page: books, pipeline and settings. Talks to web/admin.py.
-import { $, api, can, el, icon, initShell, isText, money, openViewer, send, wideLayout } from "./common.js";
+// The admin views: books, pipeline and settings. Only loaded for admins (app.js). Talks to web/admin.py.
+import { $, api, el, icon, isText, money, openViewer, send, wideLayout } from "./common.js";
 
-const state = { books: [], selected: new Set(), config: null, logNext: 0, runId: 0, running: false, polling: null };
+const state = { books: [], selected: new Set(), config: null, logNext: 0, runId: 0, running: false, polling: null, onRunDone: null };
 
 function formatBytes(n) {
   const units = ["B", "KB", "MB", "GB"];
@@ -29,7 +29,7 @@ function confirmDialog(title, text, okLabel = "OK") {
 // ---------------------------------------------------------------- state & rendering
 
 async function refresh() {
-  const s = await api("GET", "/api/state");
+  const s = await api("GET", "/api/admin/state");
   state.last = s;
   state.books = s.books;
   state.config = s.config;
@@ -162,7 +162,7 @@ function renderBooks(s) {
     const emptyPages = b.extracted ? b.pages_without_text.length : 0;
 
     tbody.append(el("tr", { dataset: { book: b.id } },
-      el("td", { hidden: !can("edit") }, el("label", { class: "row-check" }, check)),
+      el("td", {}, el("label", { class: "row-check" }, check)),
       el("td", {}, el("div", { class: "book-cell" }, el("span", { class: "book-icon" }, icon(isText(b) ? "text" : "file")),
         el("div", {},
           el("div", { class: "book-title" }, el("bdi", {}, b.id)),
@@ -177,9 +177,9 @@ function renderBooks(s) {
       embedded,
       b.in_db ? statusCell("✓", "ok") : statusCell("–", "none"),
       el("td", { class: "actions" },
-        el("button", { type: "button", class: "ghost", "aria-label": `View ${b.id}`, disabled: !b.extracted, onclick: () => openViewer(b) },
+        el("button", { type: "button", class: "ghost", "aria-label": `View ${b.id}`, disabled: !b.extracted, onclick: () => openViewer(b, undefined, { admin: true }) },
           icon("eye"), el("span", { class: "btn-label", "aria-hidden": "true" }, "View")),
-        !can("manage") ? null : el("button", { type: "button", class: "ghost danger", "aria-label": `Remove ${b.id}`, title: "Remove", onclick: () => removeBook(b) }, icon("trash"), el("span", { class: "narrow-only", "aria-hidden": "true" }, "Remove"))),
+        el("button", { type: "button", class: "ghost danger", "aria-label": `Remove ${b.id}`, title: "Remove", onclick: () => removeBook(b) }, icon("trash"), el("span", { class: "narrow-only", "aria-hidden": "true" }, "Remove"))),
     ));
   }
 
@@ -283,11 +283,11 @@ async function uploadFiles(files) {
   let added = 0;
   for (const file of pdfs) {
     status.textContent = `Uploading ${file.name} (${formatBytes(file.size)})…`;
-    const upload = (overwrite) => send(`/api/upload?name=${encodeURIComponent(file.name)}&overwrite=${overwrite ? 1 : 0}`, {
+    const upload = (overwrite) => send(`/api/admin/upload?name=${encodeURIComponent(file.name)}&overwrite=${overwrite ? 1 : 0}`, {
       method: "PUT", headers: { "X-PDF-RAG": "1", "Content-Type": "application/pdf" }, body: file,
     });
     let res = await upload(false);
-    if (res.status === 409 && can("manage")) {
+    if (res.status === 409) {
       const ok = await confirmDialog("Replace book?", `"${file.name}" is already in input/. Replace it with the new file?`, "Replace");
       if (!ok) continue;
       res = await upload(true);
@@ -322,7 +322,7 @@ async function submitText(event) {
   submit.disabled = true;
   let saved;
   try {
-    saved = await api("POST", "/api/texts", { title: f.title.value, text: f.text.value });
+    saved = await api("POST", "/api/admin/texts", { title: f.title.value, text: f.text.value });
   } catch (e) {
     error.textContent = e.message;
     return;
@@ -347,7 +347,7 @@ async function removeBook(b) {
     "Remove");
   if (!ok) return;
   try {
-    await api("DELETE", `/api/books/${encodeURIComponent(b.id)}`);
+    await api("DELETE", `/api/admin/books/${encodeURIComponent(b.id)}`);
     state.selected.delete(b.id);
   } catch (e) {
     alert(e.message);
@@ -360,7 +360,7 @@ async function removeBook(b) {
 async function run(books, options = { force: $("#opt-force").checked, no_embed: $("#opt-no-embed").checked }) {
   const body = { books, ...options };
   try {
-    const { run_id } = await api("POST", "/api/run", body);
+    const { run_id } = await api("POST", "/api/admin/run", body);
     startPolling(run_id, false);
     return true;
   } catch (e) {
@@ -394,13 +394,14 @@ function startPolling(runId, resume) {
   setRunning(true);
   const tick = async () => {
     try {
-      const job = await api("GET", `/api/job?since=${state.logNext}`);
+      const job = await api("GET", `/api/admin/job?since=${state.logNext}`);
       if (job.lines.length) appendLog(...job.lines);
       state.logNext = job.next;
       if (!job.running) {
         clearInterval(state.polling);
         state.polling = null;
         setRunning(false);
+        state.onRunDone?.(); // content.db may have been rebuilt
         await refresh();
       }
     } catch (e) {
@@ -451,7 +452,7 @@ async function saveSettings(event) {
   $("#settings-save").disabled = true;
   status.textContent = "Saving…";
   try {
-    await api("POST", "/api/config", cfg);
+    await api("POST", "/api/admin/config", cfg);
     settings.dirty = false;
     await refresh();
     fillSettings(true);
@@ -506,10 +507,17 @@ function showSettingsSection(id) {
 
 // ---------------------------------------------------------------- wiring
 
-function init() {
-  for (const node of document.querySelectorAll("[data-needs]")) node.hidden = !can(node.dataset.needs);
-  $("#read-only").hidden = can("edit");
-  if (!can("manage")) for (const input of $("#settings-form").querySelectorAll("#set-chunking input, #set-extraction :is(input, select)")) input.disabled = true;
+export const views = { embedding: "Embedding", settings: "Settings" };
+
+export function onView(view, target) {
+  if (view === "settings") fillSettings();
+  const section = target?.closest(".settings-form > .card");
+  if (section) showSettingsSection(section.id);
+}
+
+// onRunDone: called when a pipeline run has finished.
+export function init(onRunDone) {
+  state.onRunDone = onRunDone;
 
   $("#file-input").addEventListener("change", (e) => { uploadFiles(e.target.files); e.target.value = ""; });
 
@@ -526,7 +534,6 @@ function init() {
   document.addEventListener("drop", (e) => {
     if (!e.dataTransfer?.files.length) return;
     e.preventDefault();
-    if (!can("edit")) return;
     zone.classList.remove("over");
     if ($("#view-embedding").hidden) location.hash = "embedding"; // show the upload status and the new books
     uploadFiles(e.dataTransfer.files);
@@ -540,7 +547,7 @@ function init() {
 
   $("#run-selected").addEventListener("click", () => run([...state.selected]));
   $("#run-all").addEventListener("click", () => run([]));
-  $("#run-stop").addEventListener("click", () => api("POST", "/api/stop", {}).catch((e) => appendLog(`! ${e.message}`)));
+  $("#run-stop").addEventListener("click", () => api("POST", "/api/admin/stop", {}).catch((e) => appendLog(`! ${e.message}`)));
 
   $("#log-clear").addEventListener("click", () => { $("#log").textContent = ""; });
 
@@ -589,13 +596,6 @@ function init() {
     if (hasPopover && statusList.matches(":popover-open")) statusList.hidePopover();
     statusList.classList.remove("open");
   });
-  initShell({ embedding: "Embedding", settings: "Settings" }, "embedding", (view, target) => {
-    if (view === "settings") fillSettings();
-    const section = target?.closest(".settings-form > .card");
-    if (section) showSettingsSection(section.id);
-  });
 
   refresh().catch((e) => appendLog(`! cannot load state: ${e.message}`));
 }
-
-init();

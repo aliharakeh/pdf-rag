@@ -1,5 +1,5 @@
-// pdf-rag public page: ask and search. Talks to web/public.py.
-import { $, api, closeKeyboard, el, initShell, isText, money, openViewer, pageLabel, send, wideLayout } from "./common.js";
+// pdf-rag page: ask and search, and for admins the views of admin.js. Talks to web/app.py.
+import { $, api, closeKeyboard, el, initShell, isAdmin, isText, money, openViewer, pageLabel, send, wideLayout } from "./common.js";
 
 const state = { books: [] }; // the books in content.db
 
@@ -348,7 +348,7 @@ async function askQuestion(event) {
   }
 }
 
-function init() {
+async function init() {
   $("#search-form").addEventListener("submit", runSearch);
   for (const r of $("#search-form").querySelectorAll("input[name=mode]")) r.addEventListener("change", onSearchModeChange);
   onSearchModeChange();
@@ -364,10 +364,12 @@ function init() {
   });
   $("#ask-stop").addEventListener("click", () => askState.controller?.abort());
 
-  initShell({ ask: "Ask", search: "Search" }, "ask");
-
   const load = () => loadInfo().catch((e) => { $("#search-meta").textContent = $("#ask-meta").textContent = e.message; });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); }); // books may have been rebuilt
+
+  const admin = isAdmin ? await import("./admin.js") : null;
+  admin?.init(load);
+  initShell({ ask: "Ask", search: "Search", ...admin?.views }, "ask", admin?.onView);
   load();
 }
 

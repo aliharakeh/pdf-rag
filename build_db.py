@@ -9,7 +9,7 @@ Steps:
   3. embed     a vector per piece (cached per book)             -> output/<book>/embeddings.sqlite
   4. assemble  documents, pages, chunks, vectors, keyword index -> output/content.db
 
-Settings come from config.json (the admin app edits part of it); options below override them for one run.
+Settings come from config.json (the web app edits part of it); options below override them for one run.
 The API key comes from OPENROUTER_API_KEY or .env.
 """
 
@@ -53,7 +53,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)  # Arabic names; live log in the admin app
+        sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)  # Arabic names; live log in the web app
 
     cfg = load_config()
     extract_settings = ExtractSettings(ocr=args.ocr or cfg["extract"]["ocr"],

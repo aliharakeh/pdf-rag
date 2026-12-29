@@ -1,10 +1,7 @@
-"""Admin app: add/remove books (PDFs, pasted texts), run the embedding pipeline, edit its settings.
+"""The admin part of the app: add/remove books (PDFs, pasted texts), run the embedding pipeline, edit its settings.
 
-    python web/admin.py [--port 8766] [--no-browser] [--login]
-
-Models come from config.json and the API key from OPENROUTER_API_KEY, both shared with the public
-app (web/public.py), which asks and searches. Listens on 127.0.0.1 only. Behind central-auth (--login), roles
-decide what a user may do: see Handler.permissions.
+Every route is below /api/admin/ and only for admins: see AdminRoutes and BaseHandler._is_admin.
+Models come from config.json and the API key from OPENROUTER_API_KEY.
 """
 
 from __future__ import annotations
@@ -18,7 +15,7 @@ import threading
 from http import HTTPStatus
 from pathlib import Path
 
-from common import ROOT_DIR, BaseHandler, Dirs, serve  # first: makes `pipeline` importable
+from common import ROOT_DIR, BaseHandler, Dirs  # first: makes `pipeline` importable
 
 from pipeline import apikey, models
 from pipeline.books import INVALID_NAME, Book, add_text, find_books, orphan_folders, sha256_of
@@ -178,33 +175,33 @@ def get_book(book_id: str) -> Book:
 
 # ---------------------------------------------------------------- HTTP
 
-class Handler(BaseHandler):
-    app = "admin"
-    permissions = {
-        "edit": ("editor", "manager"),  # add books and texts, run the pipeline
-        "manage": ("manager",),         # delete or replace books, change settings
-    }
-    max_json = 5_000_000  # the largest is a pasted text
+class AdminRoutes(BaseHandler):
+    """Every method checks for an admin first, then takes the path after /api/admin/."""
 
-    def api_get(self, parts: list[str], query: dict) -> bool:
-        if parts == ["api", "state"]:
+    @property
+    def max_json(self) -> int:  # the largest is a pasted text; questions and searches keep the small limit
+        return 5_000_000 if self.path.startswith("/api/admin/") else BaseHandler.max_json
+
+    def admin_get(self, parts: list[str], query: dict) -> bool:
+        self._require_admin()
+        if parts == ["state"]:
             return self._json(full_state())
-        if parts == ["api", "job"]:
+        if parts == ["job"]:
             return self._json(JOB.snapshot(int(query.get("since", 0))))
-        if len(parts) == 4 and parts[:2] == ["api", "books"]:
-            book = get_book(parts[2])
-            if parts[3] == "pdf" and not book.is_text:
+        if len(parts) == 3 and parts[0] == "books":
+            book = get_book(parts[1])
+            if parts[2] == "pdf" and not book.is_text:
                 return self._file(book.source, "application/pdf")
-            if parts[3] == "pages":
+            if parts[2] == "pages":
                 return self._json([{"page": n, "text": t} for n, t in read_pages(book)] if book.pages_dir.is_dir() else [])
-            if parts[3] == "chunks":
+            if parts[2] == "chunks":
                 return self._json([{k: c[k] for k in ("ord", "page_start", "page_end", "heading", "text")}
                                    for c in read_chunks(book)])
         return False
 
-    def api_post(self, parts: list[str], body: dict) -> bool:
-        self._require("manage" if parts == ["api", "config"] or body.get("prune") else "edit")
-        if parts == ["api", "run"]:
+    def admin_post(self, parts: list[str], body: dict) -> bool:
+        self._require_admin()
+        if parts == ["run"]:
             args: list[str] = []
             books = body.get("books") or []
             if books:
@@ -216,12 +213,12 @@ class Handler(BaseHandler):
             if body.get("prune"):
                 args.append("--prune")
             return self._json({"run_id": JOB.start(args)})
-        if parts == ["api", "texts"]:  # {title, text}: saved in input/; a run then embeds it
+        if parts == ["texts"]:  # {title, text}: saved in input/; a run then embeds it
             book_id, number, added = add_text(Dirs.input, str(body.get("title") or ""), str(body.get("text") or ""))
             return self._json({"id": book_id, "number": number, "added": added})
-        if parts == ["api", "stop"]:
+        if parts == ["stop"]:
             return self._json({"stopped": JOB.stop()})
-        if parts == ["api", "config"]:
+        if parts == ["config"]:
             save_ui_config(body)
             return self._json({"ok": True})
         return False
@@ -233,15 +230,15 @@ class Handler(BaseHandler):
             remaining -= len(block)
         return self._error(status, message)
 
-    # -- PUT /api/upload?name=X.pdf&overwrite=1   (raw PDF bytes as the body)
+    # -- PUT /api/admin/upload?name=X.pdf&overwrite=1   (raw PDF bytes as the body)
     def do_PUT(self) -> None:
         if not self._allowed(True):
             return
         parts, query = self._route()
-        if parts != ["api", "upload"]:
+        if parts != ["api", "admin", "upload"]:
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         try:
-            self._require("manage" if query.get("overwrite") == "1" else "edit")
+            self._require_admin()
         except PermissionError as e:
             return self._refuse_upload(HTTPStatus.FORBIDDEN, str(e))
         name = query.get("name", "").strip()
@@ -278,31 +275,24 @@ class Handler(BaseHandler):
         tmp.replace(target)
         return self._json({"ok": True, "id": target.stem})
 
-    # -- DELETE /api/books/<id>   (its file in input/ and its output folder)
+    # -- DELETE /api/admin/books/<id>   (its file in input/ and its output folder)
     def do_DELETE(self) -> None:
         if not self._allowed(True):
             return
         parts, _ = self._route()
-        if len(parts) != 3 or parts[:2] != ["api", "books"]:
+        if len(parts) != 4 or parts[:3] != ["api", "admin", "books"]:
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         try:
-            self._require("manage")
+            self._require_admin()
         except PermissionError as e:
             return self._error(HTTPStatus.FORBIDDEN, str(e))
         if JOB.running:
             return self._error(HTTPStatus.CONFLICT, "wait for the current run to finish")
         try:
-            book = get_book(parts[2])
+            book = get_book(parts[3])
         except LookupError as e:
             return self._error(HTTPStatus.NOT_FOUND, str(e))
         book.source.unlink()
         if book.folder.is_dir() and book.folder.resolve().parent == Dirs.output.resolve():
             shutil.rmtree(book.folder)
         return self._json({"ok": True})
-
-
-if __name__ == "__main__":
-    try:
-        serve(Handler, "admin", 8766)
-    finally:
-        JOB.stop()

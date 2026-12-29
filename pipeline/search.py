@@ -1,4 +1,4 @@
-"""Search content.db: semantic, keyword and hybrid (used by the public app and ask.py).
+"""Search content.db: semantic, keyword and hybrid (used by the web app and ask.py).
 
 1. Normalize the query with the same rules as the chunks (normalize.py, ar-v2). For the embedded
    query, diacritics are removed only if meta.strip_diacritics is "1" (or absent: older databases).

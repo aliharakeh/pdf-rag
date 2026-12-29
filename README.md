@@ -16,8 +16,7 @@ A question then goes through the three RAG steps:
 3. **Generate**: an LLM (DeepSeek V4.1 Flash through OpenRouter) answers from those sources only, citing them as [1], [2]…
 
 ```powershell
-.\scripts\public.ps1            # public app: ask and search
-.\scripts\admin.ps1             # admin app: add PDFs, run extract → chunk → embed, inspect results, settings
+.\scripts\web.ps1               # web app: ask and search; admins also add PDFs, run extract → chunk → embed, change settings
 .\scripts\build.ps1             # build content.db from the command line
 .\scripts\ask.ps1 "سؤالك"       # ask a question from the command line
 ```
@@ -31,87 +30,86 @@ so two books never share an output.
 and is chunked on its own, so a chunk never mixes two texts. A title cannot be shared with a PDF
 (if both files are put in `input/` by hand, the PDF is used).
 
-## Web apps
+## Web app
 
-| App | Start | Address | Pages |
-|---|---|---|---|
-| **Public** | `.\scripts\public.ps1` | http://127.0.0.1:8765 | Ask, Search |
-| **Admin** | `.\scripts\admin.ps1` | http://127.0.0.1:8766 | Embedding, Settings |
+```
+.\scripts\web.ps1                            # Windows
+python web/app.py --no-browser               # Linux
+```
 
-Each app is its own server process with its own API; run either one or both. On Linux:
-`python web/public.py --no-browser` and `python web/admin.py --no-browser`.
+One app at http://127.0.0.1:8765 with four pages:
 
-They share three things:
+| Page | Who may open it |
+|---|---|
+| Ask, Search | Everyone who can open the app |
+| Embedding, Settings | Admins only |
 
-- **`config.json`**: the embedding model and the answer model, for both apps.
-- **`OPENROUTER_API_KEY`**: one environment variable; admin embeds the books with it, public embeds
-  questions and writes answers.
-- **`output/content.db`**: admin builds it, public reads it (a rebuilt one is picked up without a restart).
+Used directly on a PC there is no login, and you see all four. On a server, central-auth says who is an admin.
 
-The public app has no admin routes: it cannot add, remove or process books or change settings, and it
-shows only books that are in `content.db`. Anyone who can open it can read those books in full, PDFs included.
+Ask and Search read `output/content.db` and show only the books in it. Anyone who can open the app can read those
+books in full, PDFs included. Embedding builds that file; a rebuilt one is picked up without a restart.
 
 ### Access
 
-Both apps listen on 127.0.0.1 only, and there is no option to change that: on a PC or a VPS, only that
-machine can open them. They have no login of their own. To open them from elsewhere, put them behind
+The app listens on 127.0.0.1 only, and there is no option to change that: on a PC or a VPS, only that
+machine can open it. It has no login of its own. To open it from elsewhere, put it behind
 [central-auth](#behind-central-auth), never behind a plain public reverse proxy. Started without
-`--login`, they refuse requests made under any host name but `127.0.0.1` or `localhost`.
+`--login`, it refuses requests made under any host name but `127.0.0.1` or `localhost`.
 
-For yourself alone, an SSH tunnel to the machine also works, with the same addresses:
+For yourself alone, an SSH tunnel to the machine also works, with the same address:
 
 ```
-ssh -L 8765:127.0.0.1:8765 -L 8766:127.0.0.1:8766 user@server
+ssh -L 8765:127.0.0.1:8765 user@server
 ```
 
 ### Behind central-auth
 
-[central-auth](https://github.com/aliharakeh/central-auth) and NGINX sign people in and tell the apps who
-they are and which roles they have. On the server, start the apps with `--login`:
+[central-auth](https://github.com/aliharakeh/central-auth) and NGINX sign people in and tell the app who
+they are and which roles they have. On the server, start the app with `--login`:
 
 ```
-python web/public.py --login
-python web/admin.py --login
+python web/app.py --login
 ```
 
-Then add each in the central-auth dashboard, **Apps**, **Add an app**: a name, and the local address `8765` or
-`8766`. They work below a path (`/pdf-rag`) and on a hostname of their own. PDFs over 100 MB need a higher
-"Largest upload" there. The two are separate apps in the dashboard, so everyone gets their own roles in each:
+Then, in the central-auth dashboard:
 
-| Role | Public app | Admin app |
+1. **Apps**, **Add an app**: a name, and the local address `8765`. It works below a path (`/pdf-rag`) and on a
+   hostname of its own. PDFs over 100 MB need a higher "Largest upload" there.
+2. Open the app's **Roles**, **New role**, and create the role **`app-admin`** with the hint
+   "Reserved for admins, who have it by themselves. Do not give it to anyone."
+
+| Who | Ask, Search | Embedding, Settings |
 |---|---|---|
-| `viewer`, or any other role | Ask, search, read the books | Look at books, status and settings |
-| `editor` | the same | Also add PDFs and texts, run and stop the pipeline |
-| `manager` | the same | Also replace and delete books, change settings |
-| none | no access | no access |
+| System admins, and the app admins of this app | yes | yes |
+| `viewer`, `editor`, `manager` or any other role | yes | no |
+| No role | no | no |
 
-central-auth shows a hint with every role. Its usual hints are general, so give each app its own: in the
-dashboard, open the app's **People and roles**, then the role, and paste:
+Step 2 is needed because central-auth does not name admins as such: it gives them every role that exists in the
+app. So `app-admin` reaches the app for admins only, as long as nobody is given it by hand. Until the role exists,
+Embedding and Settings stay closed to everyone. To make someone an admin of this app, a system admin ticks
+**App admin** for them.
 
-| Role | Hint for the public app | Hint for the admin app |
-|---|---|---|
-| Viewer | Can ask questions, search and read all books. | Can look at the books, their status and the settings. Cannot change anything. |
-| Editor | Can ask questions, search and read all books. | Can look, add PDFs and texts, and run or stop the processing. Cannot delete books or change settings. |
-| Manager | Can ask questions, search and read all books. | Can add, replace and delete books, run the processing, and change the settings. |
+The server checks this on every request, and leaves the admin part out of the page for everyone else. With
+`--login`, requests that name no user are refused. Every program on the server can still reach the port directly
+and claim to be anyone, so run only programs you trust there.
 
-System admins, and the app admins of an app, have every role in it. The server checks the role on every
-request, and the page leaves out what the user may not do. With `--login`, requests that name no user are
-refused. Every program on the server can still reach the ports directly and claim to be anyone, so run only
-programs you trust there.
+**Coming from the two separate apps** (`web/public.py` on 8765, `web/admin.py` on 8766): start `web/app.py` in
+place of the first, stop the second and remove it from the dashboard, and create the role. The roles `editor` and
+`manager` no longer open anything more than `viewer`.
 
 Tests: `python -m unittest discover tests`
 
 ### Pages
 
 The pages are built for phones first: tabs in a bottom tab bar on a phone, a sidebar on a wide screen
-(links like `#search` open a tab directly). In the admin app, the status of the models, API key and
+(links like `#search` open a tab directly). For admins, the status of the models, API key and
 `content.db` is behind the button at the top right on a phone, and always in the sidebar on a wide screen.
 
 On a phone, filters and pipeline options are folded, the Ask box is pinned above the tab bar, a
 citation opens its source as a bottom sheet, and Settings shows one section at a time. "View page" shows a page's extracted text full screen; **Open PDF**
 opens the PDF in the browser's own viewer.
 
-Admin:
+For admins:
 
 - **Embedding**: totals (books, chunks, % embedded, `content.db` size), then the books.
   - **Add PDFs** (button, or drop files anywhere) into `input/`; the trash icon deletes a PDF and its output folder.
@@ -124,10 +122,10 @@ Admin:
     Shows the estimated cost of the next run and a live log. A dot on the tab means a run is in progress.
 - **Settings**: chunk sizes and OCR. **Save changes** writes them to `config.json`; **Revert** undoes
   unsaved edits. Unsaved edits stay while you switch tabs. **Appearance** (System / Light / Dark) is
-  saved in the browser (the public app follows the system). Models, retrieval settings and the API key are not in the UI: see
+  saved in the browser (for everyone else, the page follows the system). Models, retrieval settings and the API key are not in the UI: see
   [Settings and API key](#settings-configjson-and-api-key).
 
-Public:
+For everyone:
 
 - **Search**: query `content.db` per book (or all books) as **Hybrid**, **Semantic** (embeddings)
   or **Keyword** (normal full-text search, free), with scores, ranks, timings, highlighted matches
@@ -193,13 +191,13 @@ queries the same way.
 | `answer.temperature` / `max_tokens` | 0.2 / 2000 | Generation settings |
 | `answer.reasoning` | `off` | `low`/`medium`/`high`: the model thinks before answering (slower; thinking counts toward `max_tokens`) |
 
-Both apps and the command line read this one file. The admin app can change only `extract` and `chunk`. The `embed` and `answer` sections are edited in
+The web app and the command line read this one file. Settings can change only `extract` and `chunk`. The `embed` and `answer` sections are edited in
 `config.json` on the server and apply from the next request or run, without a restart. After changing `embed.model`
 or `embed.dimensions`, run Process all: until then, searches keep using the model `content.db` was built with.
 
 The key is read from the `OPENROUTER_API_KEY` environment variable, else from a git-ignored `.env`
-file (`OPENROUTER_API_KEY=sk-or-...`), by both apps. They never write it and never send it to the browser;
-the admin page only sees whether a key is set.
+file (`OPENROUTER_API_KEY=sk-or-...`), by the web app and the command line. They never write it and never send it to the browser;
+admins only see whether a key is set.
 
 ## What each step does
 
@@ -216,7 +214,7 @@ the admin page only sees whether a key is set.
 
 ## Search
 
-`pipeline/search.py` searches `content.db` (the public app and `ask.py` use it):
+`pipeline/search.py` searches `content.db` (the web app and `ask.py` use it):
 
 1. `q = normalize(query)` (ar-v2) for keyword search. For the embedded query, remove diacritics
    only when `meta.strip_diacritics` is `"1"` (missing = `"1"`).
@@ -292,8 +290,9 @@ with `WHERE doc_id = ?` (or all books without it).
 | `pipeline/answer.py`, `ask.py` | Answers: retrieve → sources in the prompt → chat model (RAG steps 2–3) |
 | `pipeline/models.py` | The model shortlist: sizes, prefixes, live prices |
 | `pipeline/config.py`, `pipeline/apikey.py` | `config.json` and the API key |
-| `web/admin.py`, `web/static/admin/` | The admin app: books, pipeline runs, settings |
-| `web/public.py`, `web/static/public/` | The public app: ask, search |
-| `web/common.py`, `web/static/shared/` | What both share: request checks, users and roles, start-up, styles, book viewer (standard library HTTP server + plain HTML/JS) |
+| `web/app.py`, `web/static/app.js` | The web app: start here; ask, search |
+| `web/admin.py`, `web/static/admin.js` | Its admin part: books, pipeline runs, settings. Every route is below `/api/admin/` |
+| `web/common.py`, `web/static/common.js` | Under both: request checks, users and admins, start-up, page shell, book viewer (standard library HTTP server + plain HTML/JS) |
+| `web/static/index.html`, `style.css` | The page. The server removes what is between `<!-- admin -->` and `<!-- /admin -->` for everyone else |
 
 Requires Python 3.11+ and the Darkline CLI (`darkline`) on `PATH`. No Python packages.

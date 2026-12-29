@@ -1,10 +1,10 @@
-"""What the admin and public servers share: request checks, static files, JSON, start-up.
+"""The web server under the app: request checks, who is an admin, static files, JSON, start-up.
 
-Both listen on 127.0.0.1 only. On a PC there is no login, and whoever uses the machine may do everything.
+It listens on 127.0.0.1 only. On a PC there is no login, and whoever uses the machine may do everything.
 On a server, central-auth and NGINX stand in front (--login): NGINX lets only signed-in people through and
 names the user and their roles in X-Auth-* headers, which replace anything the browser sent.
 Requests that change anything or cost money must carry the X-PDF-RAG header, which a page from
-another site cannot send to these servers without CORS.
+another site cannot send to this server without CORS.
 """
 
 from __future__ import annotations
@@ -31,11 +31,14 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 HOST = "127.0.0.1"
 # Not from the system: Windows can map .js to text/plain, which browsers refuse for modules.
 CONTENT_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+# The role in central-auth that opens the admin part. Nobody is given it by hand: admins have it by themselves.
+ADMIN_ROLE = "app-admin"
+ADMIN_HTML_RE = re.compile(r"[ \t]*<!-- admin -->.*?<!-- /admin -->\n?", re.DOTALL)
 PREFIX_RE = re.compile(r"/[A-Za-z0-9_-]+")
 
 
 class Dirs:
-    """The data folders, shared by both apps (main() applies --input / --output)."""
+    """The data folders (serve() applies --input / --output)."""
     input = ROOT_DIR / "input"
     output = ROOT_DIR / "output"
 
@@ -47,12 +50,9 @@ class Dirs:
 class BaseHandler(BaseHTTPRequestHandler):
     server_version = "pdf-rag"
     login = False        # --login: every request must come through central-auth
-    # What needs a role, and the roles that allow it. Anything not listed is open to all who can open the app.
-    permissions: dict[str, tuple[str, ...]] = {}
-    app = ""             # the app's own folder in web/static/
     max_json = 100_000   # bytes in a JSON request body
 
-    # -- each app's routes: return True when the request was answered
+    # -- the app's routes: return True when the request was answered
     def api_get(self, parts: list[str], query: dict) -> bool:
         return False
 
@@ -64,16 +64,16 @@ class BaseHandler(BaseHTTPRequestHandler):
         """The signed-in user; empty when the app is used directly on this machine."""
         return (self.headers.get("X-Auth-User") or "").strip()
 
-    def _can(self, permission: str) -> bool:
+    def _is_admin(self) -> bool:
+        """central-auth gives system admins and the app's admins every role that exists in the app, so they
+        are the ones who hold ADMIN_ROLE. On this machine without a login, everybody is."""
         if not self.login and not self._user():
             return True
-        names = ",".join(self.headers.get(h) or "" for h in ("X-Auth-General-Roles", "X-Auth-App-Roles"))
-        roles = {name.strip() for name in names.split(",")}
-        return not roles.isdisjoint(self.permissions[permission])
+        return ADMIN_ROLE in {name.strip() for name in (self.headers.get("X-Auth-App-Roles") or "").split(",")}
 
-    def _require(self, permission: str) -> None:
-        if not self._can(permission):
-            raise PermissionError(f"this needs the role {' or '.join(self.permissions[permission])}")
+    def _require_admin(self) -> None:
+        if not self._is_admin():
+            raise PermissionError("only admins of this app may do this")
 
     # -- helpers
     def _json(self, data, status: int = 200) -> bool:
@@ -109,13 +109,17 @@ class BaseHandler(BaseHTTPRequestHandler):
 
     def _html(self, path: Path) -> bool:
         """An HTML page, told the path it is served under (so its links keep working there), who is
-        signed in and what they may do. The server checks every request again."""
+        signed in and whether they are an admin. Others get it without the parts marked "admin".
+        The server checks every request again."""
         meta = {"app-base": self._app_prefix() + "/"}
         if self._user():
             meta["app-user"] = self._user()
-            meta["app-can"] = " ".join(p for p in self.permissions if self._can(p))
+            meta["app-admin"] = "1" if self._is_admin() else "0"
         tags = "".join(f'\n  <meta name="{k}" content="{html.escape(v, quote=True)}">' for k, v in meta.items())
-        text = path.read_text(encoding="utf-8").replace("<head>", "<head>" + tags, 1)
+        text = path.read_text(encoding="utf-8")
+        if not self._is_admin():
+            text = ADMIN_HTML_RE.sub("", text)
+        text = text.replace("<head>", "<head>" + tags, 1)
         body = text.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -164,18 +168,19 @@ class BaseHandler(BaseHTTPRequestHandler):
         parts, query = self._route()
         try:
             if not parts or parts == ["index.html"]:
-                self._html(STATIC_DIR / self.app / "index.html")
+                self._html(STATIC_DIR / "index.html")
                 return
             if parts[0] == "static" and len(parts) == 2:
                 # Match real file names: a decoded "../" or drive path must never reach the file system.
-                # Only this app's files and the shared ones: the public server never serves the admin page.
-                for folder in (STATIC_DIR / self.app, STATIC_DIR / "shared"):
-                    for path in folder.iterdir():
-                        if path.name == parts[1] and path.is_file():
-                            self._file(path)
-                            return
+                # The page itself is only served above, where the admin parts are taken out.
+                for path in STATIC_DIR.iterdir():
+                    if path.name == parts[1] and path.suffix != ".html" and path.is_file():
+                        self._file(path)
+                        return
             if not self.api_get(parts, query):
                 self._error(HTTPStatus.NOT_FOUND, "not found")
+        except PermissionError as e:
+            self._error(HTTPStatus.FORBIDDEN, str(e))
         except LookupError as e:
             self._error(HTTPStatus.NOT_FOUND, str(e))
         except ValueError as e:
@@ -203,13 +208,13 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
 
 
-def serve(handler: type[BaseHandler], name: str, default_port: int) -> None:
-    """Command line and main loop of one app."""
-    parser = argparse.ArgumentParser(description=f"pdf-rag {name} app")
+def serve(handler: type[BaseHandler], default_port: int) -> None:
+    """Command line and main loop."""
+    parser = argparse.ArgumentParser(description="pdf-rag web app")
     parser.add_argument("--port", type=int, default=default_port)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--login", action="store_true",
-                        help="behind central-auth: refuse requests that do not name a signed-in user, and check roles")
+                        help="behind central-auth: refuse requests that do not name a signed-in user, and keep the admin part for admins")
     parser.add_argument("--input", type=Path, default=Dirs.input, help="folder of books, .pdf or .txt (default: input/)")
     parser.add_argument("--output", type=Path, default=Dirs.output, help="output folder (default: output/)")
     args = parser.parse_args()
@@ -224,7 +229,7 @@ def serve(handler: type[BaseHandler], name: str, default_port: int) -> None:
     except OSError as e:
         sys.exit(f"cannot listen on {HOST}:{args.port}: {e}")
     url = f"http://{HOST}:{args.port}/"
-    print(f"pdf-rag {name}: {url}  ({'behind central-auth' if args.login else 'this machine only'}, Ctrl+C to stop)", flush=True)
+    print(f"pdf-rag: {url}  ({'behind central-auth' if args.login else 'this machine only'}, Ctrl+C to stop)", flush=True)
     if not args.no_browser and not args.login:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     try:

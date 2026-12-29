@@ -1,10 +1,10 @@
-"""Public app: ask questions and search the books. Reads content.db, changes nothing.
+"""The web app: ask questions and search the books; admins also manage the books and their embedding.
 
-    python web/public.py [--port 8765] [--no-browser] [--login]
+    python web/app.py [--port 8765] [--no-browser] [--login]
 
-Only what is in content.db can be seen here. Models come from config.json and the API key from
-OPENROUTER_API_KEY, both shared with the admin app (web/admin.py). Listens on 127.0.0.1 only.
-Behind central-auth (--login), every role in this app opens all of it.
+Asking and searching read content.db and change nothing. Everything below /api/admin/ is in admin.py.
+Models come from config.json and the API key from OPENROUTER_API_KEY. Listens on 127.0.0.1 only.
+Behind central-auth (--login), every role opens Ask and Search, and only admins get the rest.
 """
 
 from __future__ import annotations
@@ -12,7 +12,8 @@ from __future__ import annotations
 import json
 from http import HTTPStatus
 
-from common import BaseHandler, Dirs, serve  # first: makes `pipeline` importable
+from common import Dirs, serve  # first: makes `pipeline` importable
+from admin import JOB, AdminRoutes
 
 from pipeline import answer, apikey, models, search
 from pipeline.config import load_config
@@ -50,10 +51,10 @@ def get_book(book_id: str) -> dict:
     raise LookupError(f"no book named {book_id!r}")
 
 
-class Handler(BaseHandler):
-    app = "public"
-
+class Handler(AdminRoutes):
     def api_get(self, parts: list[str], query: dict) -> bool:
+        if parts[:2] == ["api", "admin"]:
+            return self.admin_get(parts[2:], query)
         if parts == ["api", "info"]:
             meta = db_meta()
             cfg = load_config()["answer"]
@@ -72,6 +73,8 @@ class Handler(BaseHandler):
         return False
 
     def api_post(self, parts: list[str], body: dict) -> bool:
+        if parts[:2] == ["api", "admin"]:
+            return self.admin_post(parts[2:], body)
         if parts not in (["api", "search"], ["api", "ask"]):
             return False
         if not Dirs.db().exists():
@@ -131,4 +134,7 @@ class Handler(BaseHandler):
 
 
 if __name__ == "__main__":
-    serve(Handler, "public", 8765)
+    try:
+        serve(Handler, 8765)
+    finally:
+        JOB.stop()
